@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import { parseCSV, parseDate, readRows, num } from '../js/parse.js';
+import { poiSummary, poiBalanced, activityCheck, chainSummary, expiryEffect } from '../js/calc.js';
+assert.equal(parseDate('31-Dec-2026'), '2026-12-31'); assert.equal(parseDate('Dec 29, 2026'), '2026-12-29'); assert.equal(parseDate('31-02-2026'), null);
+assert.equal(num('-1,371.47'), -1371.47); assert.equal(num('-'), null);
+const H = 'Client Type,Future Index Long,Future Index Short,Future Stock Long,Future Stock Short\t,Option Index Call Long,Option Index Put Long,Option Index Call Short,Option Index Put Short,Option Stock Call Long,Option Stock Put Long,Option Stock Call Short,Option Stock Put Short';
+const poi = readRows(parseCSV(`"Participant wise Open Interest (no. of contracts) in Equity Derivatives as on Jan 01, 2027",,\n${H}\nClient,10,5,1,1,20,10,10,20,1,1,1,1\nDII,5,5,1,1,5,5,5,5,1,1,1,1\nFII,2,8,1,1,5,20,15,5,1,1,1,1\nPro,5,4,1,1,5,5,5,10,1,1,1,1\n`), 'x.csv', '2026-01-01').items;
+assert.equal(poi.length, 1); assert.equal(poi[0].day, '2027-01-01'); assert.ok(poiBalanced(poi[0].data));
+const s = poiSummary(poi[0].data, null); assert.equal(s.fii.bias, -6 - 10 - 15); assert.equal(s.fii.overall, 5 + 5 - 20 - 15); assert.equal(s.fii.intraday, null);
+const oc = readRows(parseCSV('CALLS,,PUTS\n,OI,CHNG IN OI,VOLUME,IV,LTP,CHNG,BID QTY,BID,ASK,ASK QTY,STRIKE,BID QTY,BID,ASK,ASK QTY,CHNG,LTP,IV,VOLUME,CHNG IN OI,OI,\n,"1,200",-50,9,12,100,1,1,1,1,1,"25,000.00",1,1,1,1,1,90,13,8,70,"3,400",\n,-,-,-,-,-,-,-,-,-,-,"25,100.00",-,-,-,-,-,-,-,-,-,500,\n'), 'option-chain-ED-NIFTY-06-Jan-2027.csv', '2026-12-31').items[0];
+assert.equal(oc.day, '2026-12-31'); assert.equal(oc.data.expiry, '2027-01-06'); assert.deepEqual(oc.data.rows[0], { k: 25000, co: 1200, cc: -50, cv: 9, ci: 12, cp: 100, po: 3400, pc: 70, pv: 8, pi: 13, pp: 90 }); assert.equal(chainSummary(oc.data.rows).putOI, 3900);
+const f = readRows(parseCSV('"CATEGORY ","DATE ","BUY VALUE","SELL VALUE","NET VALUE (Cr)"\n"DII **","31-Dec-2026","2","1","1,282.50"\n"FII/FPI *","31-Dec-2026","2","1","1,492.62"'), 'f.csv', '2026-01-01').items[0];
+assert.deepEqual(f.data, { diiCash: 1282.5, fiiCash: 1492.62 }); assert.equal(f.day, '2026-12-31');
+assert.deepEqual(activityCheck({ fut: -1470.15, futSplit: [-1371.47, -96.97, -.68, 0, .38, -1.41], opt: 990.03, optSplit: [144.6, 835.22, -48.15, 0, 57.62, .73] }), []); assert.equal(activityCheck({ fut: 5, futSplit: [1, 1, 1, 1, 0, 0] }).length, 1);
+assert.ok(!expiryEffect(poi[0].data, null)); assert.equal(readRows(parseCSV('a,b\n1,2'), 'z.csv', '2026-01-01').items.length, 0);
+console.log('parse + calc: sab theek');

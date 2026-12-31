@@ -1,0 +1,5 @@
+*.xlsx
+*.csv
+node_modules/
+*backup*.json
+.env*
