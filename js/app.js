@@ -3,6 +3,7 @@ import { parseCSV, readRows, num } from './parse.js';
 import { poiSummary, expiryEffect, poiBalanced, chainSummary, activityCheck, atmStrike, INDICES } from './calc.js';
 import { $, esc, KIND, iso, today, asDate, fd, n0, n2, nice, toast } from './ui.js';
 import * as ws from './workshop.js';
+import * as ai from './ai.js';
 
 
 const ICON = {
@@ -16,7 +17,6 @@ const NAV = [['chart', 'Nifty chart', 'Chart'], ['workshop', 'Workshop', 'Worksh
 const SOON = {
   chart: ['Nifty chart', 'Live price, saare timeframe aur drawing tools yahan aayenge. Ye Step 5 hai, Angel One account judne ke baad.'],
   journal: ['Journal', 'Expectation vs result, trades aur galtiyan. Ye Step 4 hai.'],
-  notebook: ['AI ki notebook', 'AI jo yaad rakhega wo yahan dikhega aur aap use sudhar sakoge. Ye Step 3 hai.'],
 };
 let list = [], day = today(), pending = null, busy = false;
 const has = (k, d) => list.find(x => x.kind === k && x.day === d);
@@ -34,18 +34,24 @@ async function route() {
   const [v, kind, d] = location.hash.slice(1).split('/');
   const view = NAV.some(x => x[0] === v) ? v : 'workshop';
   if (view === 'workshop') return workshop(kind);
+  if (view === 'notebook') return notebook();
   if (view !== 'data') return shell(view, `<h1>${SOON[view][0]}</h1><p>${SOON[view][1]}</p><p><a href="#data">Data section kholo</a></p>`);
   if (KIND[kind] && /^\d{4}-\d\d-\d\d$/.test(d || '')) return detail(kind, d);
   dataView();
 }
 
+async function notebook() {
+  if (!$('#noteform')) shell('notebook', '<p>Khul raha hai…</p>');
+  const h = await ai.notebook(); if (location.hash !== '#notebook') return; const y = scrollY; shell('notebook', h); scrollTo(0, y); if (!$('#nbmoney').innerHTML) ai.money();
+}
+const mountAI = () => ai.mount(ws.current().day, () => ({ V: ws.current(), list, fib: ws.fibNow() }));
 async function workshop(want) {
   const here = location.hash, d = ws.pickDay(list, want), y = $('.head') ? scrollY : 0;
   if (!d) return shell('workshop', '<h1>Workshop</h1><p>Abhi koi data nahi hai. Pehle Data section mein apni sheet daalo.</p><p><a href="#data">Data section kholo</a></p>');
   if (!$('.head')) shell('workshop', '<p>Din khul raha hai…</p>');
   try {
     if (!await ws.load(list, d) || location.hash !== here) return;
-    shell('workshop', ws.html()); ws.draw(); scrollTo(0, y); day = d;
+    shell('workshop', ws.html()); ws.draw(); mountAI(); scrollTo(0, y); day = d;
   } catch (e) { if (location.hash === here) shell('workshop', `<h1>Din nahi khula</h1><p>${esc(nice(e))}</p><button data-act="retry">Dobara try karo</button>`); }
 }
 
@@ -60,7 +66,7 @@ let shown = 40;
 function dataView() {
   const D = days(), full = new Set(list.map(x => x.day));
   shell('data', `<h1>Data</h1><p class="mut">Saari files yahan aayengi. Workshop yahin se data uthayega.</p>
-  <div class="two"><label class="drop" id="drop"><b>Files chuno ya yahan chhodo</b><br><span class="mut">Monthly Excel sheet, participant OI, option chain, FII/DII, candles</span><input id="files" type="file" multiple accept=".csv,.xlsx,.xls,.json"></label>
+  <div class="two"><label class="drop" id="drop"><b>Files chuno ya yahan chhodo</b><br><span class="mut">Participant OI, option chain, candles, Excel sheet, ya FII/DII ka screenshot</span><input id="files" type="file" multiple accept=".csv,.xlsx,.xls,.json,image/png,image/jpeg,image/webp"></label>
   <label>Kis din ka data<input id="day" type="date" value="${day}" max="${today()}"><span style="display:block;margin-top:6px">Option chain ki file mein date nahi hoti, isliye ye date lagegi.</span></label></div>
   ${pending ? preview() : ''}
   <div class="row sp"><h2 style="margin:0">Date-wise list</h2><div class="row"><button data-act="form">FII/DII haath se bharo</button><button data-act="backup"${list.length ? '' : ' disabled'}>Backup lo</button></div></div>
@@ -81,7 +87,15 @@ function restore(o) {
   return o.records.filter(r => KIND[r.kind] && /^\d{4}-\d\d-\d\d$/.test(r.day) && r.data && typeof r.data === 'object').map(r => ({ kind: r.kind, day: r.day, data: r.data, source: String(r.source || 'backup') }));
 }
 async function readFiles(files) {
-  if (busy) return; toast('Files padh raha hun…');
+  if (busy) return;
+  const shots = files.filter(f => /^image\//.test(f.type)); files = files.filter(f => !shots.includes(f));
+  if (shots.length) {
+    if (files.length) toast('Pehle screenshot. Baaki files uske baad dobara chuno.');
+    busy = true; const box = $('#drop b'); if (box) box.textContent = 'Claude screenshot padh raha hai…';
+    try { const r = await ai.screenshots(shots); await form(r.day || day, r.data, r.day); } catch (e) { toast(nice(e)); dataView(); } finally { busy = false; }
+    return;
+  }
+  toast('Files padh raha hun…');
   const map = new Map(), notes = [];
   for (const f of files) {
     try {
@@ -140,10 +154,11 @@ async function detail(kind, d) {
     shell('data', `<p><a href="#data">← Data</a></p><h1>${KIND[kind]}</h1><p class="mut">${fd(d)}${m?.source ? ' · ' + esc(m.source) : ''}</p>${h}<p style="margin-top:28px"><button data-del="${kind}/${d}">Ye data hatao</button></p>`);
   } catch (e) { if (location.hash === here) shell('data', `<h1>Data nahi khula</h1><p>${esc(nice(e))}</p><a href="#data">Wapas Data par</a>`); }
 }
-async function form(d) {
+async function form(d, shot, sure = true) {
   let a = {}; try { a = await get('activity', d) || {}; } catch (e) { return toast(nice(e)); }
+  if (shot) a = { ...a, ...shot };
   const f = (id, t, v) => `<label>${t}<input id="${id}" inputmode="text" autocomplete="off" value="${v ?? ''}"></label>`;
-  shell('data', `<p><a href="#data" data-act="back">← Wapas</a></p><h1>FII/DII activity</h1><p class="mut">Net number likho, ₹ crore mein. Sell ho to minus lagao. Jo na ho use khaali chhodo.</p><form id="act" data-day="${d}"><div class="f3"><label>Din<input id="ad" type="date" value="${d}" max="${today()}" required></label></div>
+  shell('data', `<p><a href="#data" data-act="back">← Wapas</a></p><h1>FII/DII activity</h1><p class="mut">Net number likho, ₹ crore mein. Sell ho to minus lagao. Jo na ho use khaali chhodo.</p>${shot ? `<p class="note">Claude ne screenshot se ye number padhe hain. Save se pehle apne screenshot se milao.${sure ? '' : ' Tareekh nahi mili, wo bhi check karo.'}</p>` : ''}<form id="act" data-day="${d}" data-src="${shot ? 'screenshot' : 'haath se'}"><div class="f3"><label>Din<input id="ad" type="date" value="${d}" max="${today()}" required></label></div>
   <h2>Kul</h2><div class="f3">${f('fiiCash', 'FII cash', a.fiiCash)}${f('diiCash', 'DII cash', a.diiCash)}${f('fut', 'FII index futures', a.fut)}${f('opt', 'FII index options', a.opt)}${f('stkFut', 'FII stock futures', a.stkFut)}${f('stkOpt', 'FII stock options', a.stkOpt)}</div>
   <h2>Index futures ke hisse</h2><div class="f3">${INDICES.map((n, i) => f('futS' + i, n, a.futSplit?.[i])).join('')}</div><h2>Index options ke hisse</h2><div class="f3">${INDICES.map((n, i) => f('optS' + i, n, a.optSplit?.[i])).join('')}</div><div id="ferr"></div><button class="go">Save karo</button></form>`);
   scrollTo(0, 0);
@@ -158,8 +173,9 @@ function readForm() {
 // ---------- events
 let warned = '';
 document.addEventListener('submit', async e => {
-  e.preventDefault(); const b = e.target.querySelector('button.go'); b.disabled = true;
+  e.preventDefault(); const b = e.target.querySelector('button.go'); if (e.target.id !== 'aiform') b.disabled = true;
   try {
+    if (await ai.submit(e.target, notebook)) return;
     if (e.target.id === 'login') { await auth.signIn($('#em').value.trim(), $('#pw').value); await enter(); }
     if (e.target.id === 'act') {
       const { o, bad } = readForm(), d = $('#ad').value, err = m => { $('#ferr').innerHTML = `<p class="note">${esc(m)}</p>`; };
@@ -168,10 +184,10 @@ document.addEventListener('submit', async e => {
       const c = activityCheck(o), key = JSON.stringify(o);
       if (c.length && warned !== key) { warned = key; return err(c.join('. ') + '. Sahi hai to dobara Save dabao.'); }
       if (d !== e.target.dataset.day && has('activity', d) && warned !== key + d) { warned = key + d; return err(`${fd(d)} ka data pehle se hai. Badalna hai to dobara Save dabao.`); }
-      await put([{ kind: 'activity', day: d, data: o, source: 'haath se' }]); list = await index(); day = d;
+      await put([{ kind: 'activity', day: d, data: o, source: e.target.dataset.src }]); list = await index(); day = d;
       if (/^#?(workshop|$)/.test(location.hash)) { const h = `#workshop/${d}`; if (location.hash === h) route(); else location.hash = h; } else if (location.hash === `#data/activity/${d}`) route(); else location.hash = `data/activity/${d}`; toast('Save ho gaya.');
     }
-  } catch (x) { if (e.target.id === 'login') login(/invalid/i.test(x.message) ? 'Email ya password galat hai.' : nice(x)); else toast('Save nahi hua: ' + nice(x)); } finally { b.disabled = false; }
+  } catch (x) { if (e.target.id === 'login') login(/invalid/i.test(x.message) ? 'Email ya password galat hai.' : nice(x)); else toast('Save nahi hua: ' + nice(x)); } finally { if (e.target.id !== 'aiform') b.disabled = false; }
 });
 document.addEventListener('change', e => {
   if (e.target.id === 'wday' && e.target.value) location.hash = 'workshop/' + e.target.value;
@@ -183,14 +199,15 @@ for (const t of ['dragover', 'dragleave', 'drop']) document.addEventListener(t, 
 document.addEventListener('click', async e => {
   const b = e.target.closest('button,[data-act]'); if (!b) return; const s = b.dataset;
   try {
-    if (s.open) location.hash = 'data/' + s.open;
+    if (s.ai) await ai.click(b, notebook);
+    else if (s.open) location.hash = 'data/' + s.open;
     else if (s.need) { const [k, d] = s.need.split('/'); day = d; if (k === 'activity') await form(d); else { if (location.hash !== '#data') { history.pushState(null, '', '#data'); } dataView(); $('#drop').scrollIntoView({ block: 'center' }); toast(`${fd(d)} chun li. Ab ${KIND[k]} ki file chuno.`); } }
     else if (s.del) { if (b.dataset.sure) { const [k, d] = s.del.split('/'); b.disabled = true; await del(k, d); list = await index(); location.hash = 'data'; toast('Hata diya.'); } else { b.dataset.sure = 1; b.textContent = 'Pakka hatao? Wapas nahi aayega'; } }
     else if (s.act === 'form') await form(s.day || day);
     else if (s.act === 'back') { e.preventDefault(); route(); }
     else if (s.act === 'retry') route();
     else if (s.goday) location.hash = 'workshop/' + s.goday;
-    else if (s.ws) { ws.setting(s.ws, s.v); const y = scrollY, open = [...document.querySelectorAll('main details')].map(x => x.open); shell('workshop', ws.html()); document.querySelectorAll('main details').forEach((x, i) => { x.open = open[i]; }); ws.draw(); scrollTo(0, y); $(`[data-ws="${s.ws}"][data-v="${s.v}"]`)?.focus({ preventScroll: true }); }
+    else if (s.ws) { ws.setting(s.ws, s.v); const y = scrollY, open = [...document.querySelectorAll('main details')].map(x => x.open); shell('workshop', ws.html()); document.querySelectorAll('main details').forEach((x, i) => { x.open = open[i]; }); ws.draw(); mountAI(); scrollTo(0, y); $(`[data-ws="${s.ws}"][data-v="${s.v}"]`)?.focus({ preventScroll: true }); }
     else if (s.act === 'more') { shown += 60; dataView(); }
     else if (s.act === 'cancel') { pending = null; dataView(); }
     else if (s.act === 'save') { if (busy) return; busy = true; b.disabled = true; try { const n = pending.items.length; await saveItems(pending.items); pending = null; toast(`${n} cheezein save ho gayi.`); } finally { busy = false; } dataView(); }

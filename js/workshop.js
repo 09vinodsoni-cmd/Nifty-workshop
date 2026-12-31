@@ -25,7 +25,8 @@ export async function load(list, day) {
   const prevPoi = poiD.filter(d => d < day).at(-1), prevPx = cD.filter(d => d < day).at(-1);
   return V = { day, all, days, poi, px, act: act[day], chain: cha[day], candles: can[day], swing: cD.slice(-5).filter(d => can[d]).map(d => ({ day: d, h: can[d].h, l: can[d].l, hAt: d + can[d].rows.find(r => r[2] === can[d].h)?.[0], lAt: d + can[d].rows.find(r => r[3] === can[d].l)?.[0] })), prevPoi, prevPx };
 }
-function fibNow() {
+export const current = () => V;
+export function fibNow() {
   const f = ui.fib;
   if (f.m === 'man') return fibFrom(+f.h, +f.l, f.up !== 'down');
   return V.px[V.day] ? fibSwing(f.m === '1' ? V.swing.filter(x => x.day === V.day) : V.swing) : null;
@@ -75,7 +76,7 @@ export function html() {
   ${V.days.length > 1 ? `<h3>Pichhle ${V.days.length} din</h3><div class="chart" id="c-trend" data-label="Nifty close aur net bias"></div><p class="mut">Net bias = futures + call − put. Computer par kisi din par click karke wo din khol sakte ho.</p>` : ''}${s ? `<details><summary>Poori table</summary>${poiTable(s, V.prevPoi)}</details>` : ''}</section>
   <section><h2>OI aur change in OI</h2>${rows ? `<div class="row sp">${seg('oi', ui.oi, [['oi', 'OI'], ['chg', 'Change in OI']])}${seg('n', ui.n, [[10, '±10 strikes'], [20, '±20'], [999, 'Saare']])}</div><div class="chart" id="c-oi" data-label="Strike-wise call aur put OI"></div><p class="mut">${ui.oi === 'chg' ? 'Bhara bar = OI juda, khaali bar = OI ghata. ' : ''}Shaded line = ATM. Bada OI kisne becha ya kharida, ye option chain se pata nahi chalta.</p><details><summary>Option chain table</summary>${V.chain.expiry ? `<p class="mut">Expiry ${fd(V.chain.expiry)}</p>` : ''}${chainTable(rows, atm)}</details>` : need('chain', day)}</section>
   <section><h2>Price action</h2>${V.candles ? `<div class="row sp">${seg('tf', ui.tf, [[1, '1 min'], [5, '5 min'], [15, '15 min'], [60, '1 ghanta']])}<span class="mut">${V.prevPx ? 'Lines: is din ka CPR, pichhle din ka high (PDH) aur low (PDL)' : ''}</span></div><div class="chart" id="c-px" data-label="Din ki candles"></div><div id="lv">${levelsHTML()}</div>` : need('candles', day)}</section>
-  <section class="soon"><h2>AI partner</h2><p class="mut">Data ka decode aur chat yahan aayega. Step 3.</p></section>
+  <section><h2>AI partner</h2><div id="ai"></div></section>
   <section class="soon"><h2>Agle din ki expectation</h2><p class="mut">Expectation aur confidence meter yahan aayega. Step 4.</p></section>`;
 }
 export function draw() {

@@ -50,3 +50,18 @@ export async function ohlc(days) {
   const d = cloud ? ok(await sb.from('records').select('day,o:data->o,h:data->h,l:data->l,c:data->c').eq('kind', 'candles').in('day', days)) : [...mem.values()].filter(x => x.kind === 'candles' && days.includes(x.day)).map(x => ({ day: x.day, o: x.data.o, h: x.data.h, l: x.data.l, c: x.data.c }));
   return Object.fromEntries(d.map(({ day, ...x }) => [day, x]));
 }
+
+// ---------- AI
+export async function ai(body) {
+  if (!cloud) throw new Error('Demo mode mein AI nahi chalta.');
+  const { data, error } = await sb.functions.invoke('ai', { body });
+  if (!error) return data;
+  let m = null; try { m = (await error.context.json()).error; } catch { /* function tak pahunche hi nahi */ }
+  const e = new Error(m?.message || 'AI function abhi Supabase mein chalu nahi hai, ya internet nahi hai.'); e.code = m?.code || 'OFF'; throw e;
+}
+export async function aiItems(day) { return ok(await sb.from('ai_items').select('id,kind,question,data,created_at').eq('day', day).order('created_at')); }
+export async function delItem(id) { ok(await sb.from('ai_items').delete().eq('id', id)); }
+export async function notes() { return cloud ? ok(await sb.from('notes').select('id,kind,body,day,by_ai,created_at').order('created_at', { ascending: false }).limit(500)) : []; }
+export async function addNote(n) { return ok(await sb.from('notes').insert(n).select().single()); }
+export async function editNote(id, n) { ok(await sb.from('notes').update(n).eq('id', id)); }
+export async function delNote(id) { ok(await sb.from('notes').delete().eq('id', id)); }
