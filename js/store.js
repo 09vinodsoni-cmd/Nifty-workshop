@@ -76,3 +76,7 @@ export async function putExp(e) { return ok(await sb.from('expectations').upsert
 export async function putReview(day, note) { return ok(await sb.from('reviews').upsert({ day, note }, { onConflict: 'user_id,day' }).select().single()); }
 export async function putTrade(t) { return ok(await sb.from('trades').upsert(t).select().single()); }
 export async function delTrade(id) { ok(await sb.from('trades').delete().eq('id', id)); }
+
+// ---------- chart drawings
+export async function draws(symbol) { return cloud ? ok(await sb.from('drawings').select('data').eq('symbol', symbol).maybeSingle())?.data ?? null : null; }
+export async function putDraws(symbol, data) { ok(await sb.from('drawings').upsert({ symbol, data, updated_at: new Date().toISOString() }, { onConflict: 'user_id,symbol' })); }

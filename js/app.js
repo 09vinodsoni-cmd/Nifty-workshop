@@ -6,6 +6,7 @@ import { $, esc, KIND, iso, today, asDate, fd, n0, n2, nice, toast } from './ui.
 import * as ws from './workshop.js';
 import * as ai from './ai.js';
 import * as plan from './plan.js';
+import * as cht from './chart.js';
 
 
 const ICON = {
@@ -16,9 +17,6 @@ const ICON = {
   notebook: '<path d="M12 4a5 5 0 0 0-3 9v3h6v-3a5 5 0 0 0-3-9zM10 20h4"/>',
 };
 const NAV = [['chart', 'Nifty chart', 'Chart'], ['workshop', 'Workshop', 'Workshop'], ['data', 'Data', 'Data'], ['journal', 'Journal', 'Journal'], ['notebook', 'AI ki notebook', 'Notebook']];
-const SOON = {
-  chart: ['Nifty chart', 'Live price, saare timeframe aur drawing tools yahan aayenge. Ye Step 5 hai, Angel One account judne ke baad.'],
-};
 let list = [], day = today(), pending = null, busy = false;
 const has = (k, d) => list.find(x => x.kind === k && x.day === d);
 
@@ -32,12 +30,13 @@ function shell(view, body) {
   <div class="foot">${cloud ? '<button data-act="out">Logout</button>' : '<p class="mut">Demo mode: data save nahi hoga</p>'}</div></aside><main>${cloud ? '' : '<p class="note">Demo mode: Supabase abhi nahi juda hai. Page band karte hi data chala jayega.</p>'}${body}${cloud ? '<p class="mob" style="margin-top:32px"><button data-act="out">Logout</button></p>' : ''}</main></div>`;
 }
 async function route() {
+  cht.unmount();
   const [v, kind, d] = location.hash.slice(1).split('/');
-  const view = NAV.some(x => x[0] === v) ? v : 'workshop';
+  const view = NAV.some(x => x[0] === v) ? v : 'chart';
   if (view === 'workshop') return workshop(kind);
   if (view === 'notebook') return notebook();
   if (view === 'journal') return journal();
-  if (view !== 'data') return shell(view, `<h1>${SOON[view][0]}</h1><p>${SOON[view][1]}</p><p><a href="#data">Data section kholo</a></p>`);
+  if (view === 'chart') return chartView();
   if (KIND[kind] && /^\d{4}-\d\d-\d\d$/.test(d || '')) return detail(kind, d);
   dataView();
 }
@@ -45,6 +44,9 @@ async function route() {
 async function notebook() {
   if (!$('#noteform')) shell('notebook', '<p>Khul raha hai…</p>');
   const h = await ai.notebook(); if (location.hash !== '#notebook') return; const y = scrollY; shell('notebook', h); scrollTo(0, y); if (!$('#nbmoney').innerHTML) ai.money();
+}
+async function chartView() {
+  shell('chart', cht.html()); if (cloud) await plan.sync(list); if (/^#?(chart)?$/.test(location.hash)) cht.mount(list, plan.latest());
 }
 async function journal() {
   shell('journal', '<p>Khul raha hai…</p>'); if (cloud) await plan.sync(list); if (location.hash === '#journal') shell('journal', plan.journal());
@@ -181,7 +183,7 @@ let warned = '';
 document.addEventListener('submit', async e => {
   e.preventDefault(); const b = e.target.querySelector('button.go'); if (e.target.id !== 'aiform') b.disabled = true;
   try {
-    if (await plan.submit(e.target) || await ai.submit(e.target, notebook)) return;
+    if (cht.submit(e.target) || await plan.submit(e.target) || await ai.submit(e.target, notebook)) return;
     if (e.target.id === 'login') { await auth.signIn($('#em').value.trim(), $('#pw').value); await enter(); }
     if (e.target.id === 'act') {
       const { o, bad } = readForm(), d = $('#ad').value, err = m => { $('#ferr').innerHTML = `<p class="note">${esc(m)}</p>`; };
@@ -205,7 +207,8 @@ for (const t of ['dragover', 'dragleave', 'drop']) document.addEventListener(t, 
 document.addEventListener('click', async e => {
   const b = e.target.closest('button,[data-act]'); if (!b) return; const s = b.dataset;
   try {
-    if (s.p) await plan.click(b);
+    if (s.c) await cht.click(b);
+    else if (s.p) await plan.click(b);
     else if (s.ai) await ai.click(b, notebook);
     else if (s.open) location.hash = 'data/' + s.open;
     else if (s.need) { const [k, d] = s.need.split('/'); day = d; if (k === 'activity') await form(d); else { if (location.hash !== '#data') { history.pushState(null, '', '#data'); } dataView(); $('#drop').scrollIntoView({ block: 'center' }); toast(`${fd(d)} chun li. Ab ${KIND[k]} ki file chuno.`); } }
@@ -238,7 +241,7 @@ addEventListener('beforeunload', e => { if (busy) e.preventDefault(); });
 
 // ---------- start
 async function enter() { list = await index(); route(); }
-auth.onOut(() => { list = []; pending = null; login(); });
+auth.onOut(() => { cht.unmount(); list = []; pending = null; login(); });
 (async () => {
   try { if (await auth.session()) await enter(); else login(); }
   catch (e) { $('#app').innerHTML = `<div class="login"><h1>Workshop nahi khula</h1><p>${esc(nice(e))}</p><button id="again">Dobara try karo</button></div>`; $('#again').onclick = () => location.reload(); }

@@ -24,6 +24,7 @@ export function past(day) {
 }
 export const expFor = day => Object.values(P.exps).find(e => m.nextDay(e.day, P.px) === day) || null;
 
+export const latest = () => Object.values(P.exps).sort((a, b) => (a.day < b.day ? 1 : -1))[0] || null;
 // ---------- expectation
 let day = '';
 export function mount(d) { day = d; paintPlan(); paintReview(); }
