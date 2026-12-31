@@ -9,7 +9,7 @@ export const KINDS = { rule: 'Mere rules', structure: 'Market structure', suppor
 const S = { day: '', items: [], busy: '', err: '', q: '', money: null, seen: new Set(), known: new Set(), get: null };
 try { S.seen = new Set(JSON.parse(localStorage.getItem('nw-seen')) || []); } catch { /* private mode */ }
 const saw = v => { S.seen.add(v); try { localStorage.setItem('nw-seen', JSON.stringify([...S.seen].slice(-400))); } catch { /* private mode */ } };
-const meter = () => S.money ? `<p class="mut">Is mahine AI ka kharcha: <b>$${S.money.spent.toFixed(2)}</b> / $${S.money.limit.toFixed(2)}</p>` : '';
+const meter = () => { const m = S.money; if (!m) return ''; return `<p class="mut">${m.provider === 'gemini' ? `Gemini free key. Aaj decode <b>${m.today?.decode ?? 0}</b> baar, chat aur screenshot <b>${m.today?.chat ?? 0}</b> baar. Limit poori hogi to yahan bata dunga. P&amp;L ya account ki baat yahan mat likhna, Google ise apne kaam mein le sakta hai.` : `Is mahine AI ka kharcha: <b>$${m.spent.toFixed(2)}</b> / $${m.limit.toFixed(2)}`}</p>`; };
 const setup = m => /ai_items|notes|schema cache|does not exist/i.test(m) ? 'Step 3 ka SQL abhi Supabase mein chala nahi hai.' : nice(new Error(m));
 
 // ctx() -> {V, list, fib}. Har naye din par ek baar data laata hai.
@@ -21,7 +21,7 @@ export async function mount(day, ctx) {
   try { const [x, nn] = await Promise.all([st.aiItems(day), st.notes()]); S.known = new Set(nn.map(n => n.body)); if (S.day === day) { S.items = x; paint(); } } catch (e) { if (S.day === day) { S.err = setup(e.message); paint(); } }
   if (!S.money) money();
 }
-export async function money() { try { S.money = await st.ai({ task: 'status' }); if (!S.money.key) S.err = 'Claude ki API key abhi Supabase mein nahi daali gayi.'; } catch (e) { S.err ||= e.message; } paint(); const m = $('#nbmoney'); if (m) m.innerHTML = meter(); }
+export async function money() { try { S.money = await st.ai({ task: 'status' }); if (!S.money.key) S.err = 'AI ki API key abhi Supabase mein nahi daali gayi.'; } catch (e) { S.err ||= e.message; } paint(); const m = $('#nbmoney'); if (m) m.innerHTML = meter(); }
 
 const F = [['fii', 'FII kya kar raha hai'], ['retail', 'Retail kahan phans sakta hai'], ['khilaf', 'Is soch ke khilaf kya hai'], ['upar', 'Agar upar jaye'], ['neeche', 'Agar neeche jaye'], ['range', 'Agar range mein rahe'], ['daily', 'Daily structure'], ['weekly', 'Weekly structure'], ['monthly', 'Monthly structure'], ['support', 'Support'], ['resistance', 'Resistance'], ['liquidity', 'Liquidity'], ['trade_kab_nahi', 'Kab trade nahi karna'], ['missing', 'Kaunsa data nahi tha']];
 const text = v => Array.isArray(v) ? (v.length ? `<ul>${v.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') : v ? `<p>${esc(v)}</p>` : '';
@@ -32,8 +32,8 @@ export function paint() {
   if (!st.cloud) { el.innerHTML = '<p class="mut">Demo mode mein AI nahi chalta.</p>'; return; }
   const dec = S.items.filter(x => x.kind === 'decode').at(-1), chat = S.items.filter(x => x.kind === 'chat');
   el.innerHTML = `${S.err ? `<p class="note">${esc(S.err)}</p>` : ''}
-  <div class="row"><button class="go" data-ai="decode"${S.busy ? ' disabled' : ''}>${S.busy === 'decode' ? 'Data padh raha hai, 1 minute tak lag sakta hai…' : dec ? 'Dobara decode karo' : 'Is din ka data decode karo'}</button></div>
-  ${dec ? `<div class="dec"><h3 class="big">${esc(dec.data.headline)}</h3><p class="mut">${new Date(dec.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} ka decode. AI galti kar sakta hai, number upar ke data se milao.</p><dl>${F.map(([k, t]) => { const h = text(dec.data[k]); return h ? `<div${k === 'khilaf' ? ' class="against"' : ''}><dt>${t}</dt><dd>${h}</dd></div>` : ''; }).join('')}</dl>${notesBox(dec)}</div>` : ''}
+  <div class="row"><button class="go" data-ai="decode"${S.busy ? ' disabled' : ''}>${S.busy === 'decode' ? 'Data padh raha hai, 2 minute tak lag sakte hain…' : dec ? 'Dobara decode karo' : 'Is din ka data decode karo'}</button></div>
+  ${dec ? `<div class="dec"><h3 class="big">${esc(dec.data.headline)}</h3><p class="mut">${new Date(dec.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })} ${dec.data.model ? ', ' + esc(dec.data.model) : ''} ka decode. AI galti kar sakta hai, number upar ke data se milao.</p><dl>${F.map(([k, t]) => { const h = text(dec.data[k]); return h ? `<div${k === 'khilaf' ? ' class="against"' : ''}><dt>${t}</dt><dd>${h}</dd></div>` : ''; }).join('')}</dl>${notesBox(dec)}</div>` : ''}
   <h3>Sawaal poochho ya kuch sikhao</h3>${chat.map(c => `<div class="qa"><p class="q">${esc(c.question)}</p><p class="a">${esc(c.data.answer)}</p>${notesBox(c)}</div>`).join('')}
   ${S.busy === 'chat' ? `<div class="qa"><p class="q">${esc(S.asking)}</p><p class="mut">Soch raha hai…</p></div>` : ''}
   <form id="aiform"><label for="aiq">Is din ke data par</label><textarea id="aiq" rows="3" maxlength="2000" placeholder="Jaise: FII ke put kyun badhe? Ya: yaad rakho, main expiry ke din trade nahi leta">${esc(S.q)}</textarea><button class="go"${S.busy ? ' disabled' : ''}>Bhejo</button></form>${meter()}`;
@@ -46,7 +46,7 @@ async function run(task, extra = {}) {
   try {
     const days = [...new Set(list.filter(x => x.kind === 'candles' && x.day <= day).map(x => x.day))].sort().slice(-130), long = await st.ohlc(days);
     const r = await st.ai({ task, day, context: build(V, long, fib), ...extra });
-    S.money = { ...S.money, spent: r.spent, limit: r.limit }; if (S.day === day && r.item) S.items.push(r.item);
+    S.money = { ...S.money, spent: r.spent, limit: r.limit, provider: r.provider, today: r.today }; if (S.day === day && r.item) S.items.push(r.item);
     return true;
   } catch (e) { S.err = e.message; } finally { S.busy = ''; paint(); }
 }
@@ -93,7 +93,7 @@ async function shrink(f) {
 }
 export async function screenshots(files) {
   if (files.length > 4) throw new Error('Ek baar mein 4 screenshot tak daalo.');
-  const { result: r, spent, limit } = await st.ai({ task: 'image', images: await Promise.all(files.map(shrink)) }); S.money = { ...S.money, spent, limit };
+  const { result: r, item, ...m } = await st.ai({ task: 'image', images: await Promise.all(files.map(shrink)) }); S.money = { ...S.money, ...m };
   const o = {}; for (const k of ['fiiCash', 'diiCash', 'fut', 'opt', 'stkFut', 'stkOpt']) { const v = num(r[k]); if (v != null) o[k] = v; }
   const C = ['Nifty50', 'Bank', 'FinService', 'FPI150', 'Midcap', 'Next50'];
   for (const p of ['fut', 'opt']) { const v = INDICES.map((_, i) => num(r[`${p}_${C[i]}`])); if (v.some(x => x != null)) o[p + 'Split'] = v; }

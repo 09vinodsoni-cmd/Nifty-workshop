@@ -1,9 +1,22 @@
 // Nifty workshop: AI function. Supabase > Edge Functions mein naam "ai" rakho.
-// Secret chahiye: ANTHROPIC_API_KEY. Optional: AI_LIMIT_USD (mahine ki limit, default 4).
+// Secret: GEMINI_API_KEY (free) ya ANTHROPIC_API_KEY (Claude). Dono hon to Claude chalega.
+// Optional: AI_PROVIDER = gemini | claude, AI_LIMIT_USD (Claude ki mahine ki limit, default 4).
 const MODELS = {
   sonnet: { id: "claude-sonnet-5-6", in: 2, out: 10 },
   haiku: { id: "claude-haiku-5-5", in: 0.1, out: 0.5 },
 };
+// Free key ke model. Google ka kharcha 0 maana gaya hai; billing chalu karo to ye code badalna hoga.
+const GEMINI = {
+  decode: { id: "gemini-4-hydrogen", level: "MEDIUM", max: 24000 },
+  chat: { id: "gemini-3.5-flash-lite", level: "MEDIUM", max: 8000 },
+  image: { id: "gemini-3.5-flash-lite", level: "LOW", max: 8000 },
+};
+const NAMES = { "claude-sonnet-5-6": "Claude Sonnet 5.6", "claude-haiku-5-5": "Claude Haiku 5.5", "gemini-4-hydrogen": "Gemini 4 Hydrogen", "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite" };
+function provider() {
+  const c = Deno.env.get("ANTHROPIC_API_KEY"), g = Deno.env.get("GEMINI_API_KEY"), want = Deno.env.get("AI_PROVIDER");
+  if (want === "gemini" || want === "claude") return { name: want, key: (want === "gemini" ? g : c) || "" };
+  return c ? { name: "claude", key: c } : { name: "gemini", key: g || "" };
+}
 const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization, x-client-info, apikey, content-type",
@@ -71,8 +84,45 @@ function monthStart(now = new Date()) {
   const i = new Date(now.getTime() + 330 * 60000);
   return new Date(Date.UTC(i.getUTCFullYear(), i.getUTCMonth(), 1) - 330 * 60000).toISOString();
 }
-async function claude(task, messages) {
-  const key = Deno.env.get("ANTHROPIC_API_KEY"); if (!key) throw new Stop("NO_KEY", "Claude ki API key abhi Supabase mein nahi daali gayi.", 503);
+// Google ki ginti Pacific time ki aadhi raat par nayi hoti hai.
+function googleDayStart(now = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(now).map((x) => [x.type, +x.value]));
+  return new Date(now.getTime() - (p.hour * 3600 + p.minute * 60 + p.second) * 1000 - now.getMilliseconds()).toISOString();
+}
+async function gemini(key, task, messages) {
+  const t = TASKS[task], g = GEMINI[task];
+  const part = (c) => c.type === "image" ? { inline_data: { mime_type: c.source.media_type, data: c.source.data } } : { text: c.text };
+  const contents = messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: typeof m.content === "string" ? [{ text: m.content }] : m.content.map(part) }));
+  const base = { maxOutputTokens: g.max, thinkingConfig: { thinkingLevel: g.level } };
+  // Google JSON ke field naam badal raha hai, isliye teen tareeke. Agla tabhi jab pichhla 400 de.
+  const ways = [
+    { responseMimeType: "application/json", responseJsonSchema: t.schema },
+    { responseFormat: { text: { mimeType: "application/json", schema: t.schema } } },
+    { responseMimeType: "application/json" },
+  ];
+  const until = Date.now() + 138000; let r, b = {};
+  for (let i = 0; i < ways.length; i++) {
+    const system = RULES + (i === 2 ? "\n\nSirf is JSON schema ke hisaab se JSON do:\n" + JSON.stringify(t.schema) : "");
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${g.id}:generateContent`, {
+      method: "POST", signal: AbortSignal.timeout(Math.max(1000, until - Date.now())), headers: { "x-goog-api-key": key.trim(), "content-type": "application/json" },
+      body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents, generationConfig: { ...base, ...ways[i] } }),
+    }).catch((e) => { throw new Stop("AI_DOWN", e.name === "TimeoutError" ? "Gemini ne jawab dene mein bahut time liya. Thodi der baad try karo." : "Gemini se connection nahi hua.", 502); });
+    b = await r.json().catch(() => ({}));
+    if (r.status !== 400 || /api key/i.test(b?.error?.message || "")) break;
+    console.error("gemini 400", i, String(b?.error?.message).slice(0, 300));
+  }
+  if (!r.ok) {
+    const m = b?.error?.message || ""; console.error("gemini", r.status, m.slice(0, 300));
+    if (r.status === 401 || r.status === 403 || /api key/i.test(m)) throw new Stop("BAD_KEY", "Gemini API key galat hai ya band ho gayi hai.", 502);
+    if (r.status === 429) throw new Stop("QUOTA", /day/i.test(JSON.stringify(b?.error?.details || m)) ? "Gemini ki aaj ki free limit khatam ho gayi. Nayi limit dopahar 1:30 baje ke aas-paas milti hai." : "Gemini par abhi limit lagi hai. Ek minute baad try karo.", 503);
+    if (r.status === 404) throw new Stop("MODEL", `Google par ${g.id} model nahi mila. Claude ko batao, model badalna hoga.`, 502);
+    if (r.status >= 500) throw new Stop("BUSY", "Gemini abhi busy hai. Thodi der baad try karo.", 503);
+    throw new Stop("AI_ERROR", `Gemini ne request nahi maani (${r.status}).`, 502);
+  }
+  const c = b.candidates?.[0], u = b.usageMetadata || {}, blocked = !c || /SAFETY|PROHIBITED|BLOCKLIST|RECITATION/.test(c.finishReason || "");
+  return { model: g.id, text: (c?.content?.parts || []).filter((x) => !x.thought && x.text).map((x) => x.text).join(""), refused: blocked, input: u.promptTokenCount || 0, output: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), usd: 0 };
+}
+async function claude(key, task, messages) {
   const t = TASKS[task];
   const r = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST", signal: AbortSignal.timeout(130000),
@@ -87,7 +137,15 @@ async function claude(task, messages) {
     if (r.status === 429 || r.status === 529) throw new Stop("BUSY", "Claude abhi busy hai. Ek minute baad try karo.", 503);
     throw new Stop("AI_ERROR", `Claude ne request nahi maani (${r.status}).`, 502);
   }
-  return b;
+  const m = MODELS[t.model], u = b.usage || {}, input = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), output = u.output_tokens || 0;
+  const big = t.model === "haiku" && input > 100000 ? 5 : 1;
+  return { model: m.id, text: (b.content || []).filter((x) => x.type === "text").map((x) => x.text).join(""), refused: b.stop_reason === "refusal", input, output, usd: (input * m.in + output * m.out) * big / 1e6 };
+}
+// Jawab ko schema ke khaano mein bitha do, taaki adhoora JSON page na tode.
+function fit(schema, v) {
+  const one = (x) => x == null ? "" : typeof x === "object" ? JSON.stringify(x) : String(x);
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("JSON object nahi");
+  return Object.fromEntries(Object.entries(schema.properties).map(([k, p]) => [k, p.type === "array" ? (Array.isArray(v[k]) ? v[k] : v[k] ? [v[k]] : []).map((x) => p.items.type === "object" ? x : one(x)) : one(v[k])]));
 }
 async function handler(req) {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -99,9 +157,15 @@ async function handler(req) {
     if ((await db.rpc("is_owner")) !== true) throw new Stop("OWNER", "AI sirf workshop ke maalik ke liye hai.", 403);
     const n = Number(Deno.env.get("AI_LIMIT_USD") || 4), limit = Number.isFinite(n) && n >= 0 ? n : 4;
     const spent = (await db.get("ai_usage?select=usd&limit=5000&created_at=gte." + encodeURIComponent(monthStart()))).reduce((s, x) => s + Number(x.usd), 0);
-    if (q.task === "status") return reply({ spent, limit, key: Boolean(Deno.env.get("ANTHROPIC_API_KEY")) });
+    const pv = provider(), info = async () => {
+      const o = { provider: pv.name, key: Boolean(pv.key), limit };
+      if (pv.name === "gemini") { const d = await db.get("ai_usage?select=task,model&limit=2000&created_at=gte." + encodeURIComponent(googleDayStart())); o.today = { decode: d.filter((x) => x.model === GEMINI.decode.id).length, chat: d.filter((x) => x.model === GEMINI.chat.id).length }; }
+      return o;
+    };
+    if (q.task === "status") return reply({ spent, ...(await info()) });
 
     const t = Object.hasOwn(TASKS, q.task) ? TASKS[q.task] : null; if (!t) throw new Stop("BAD", "Ye kaam pata nahi.");
+    if (!pv.key) throw new Stop("NO_KEY", "AI ki API key abhi Supabase mein nahi daali gayi.", 503);
     const m = MODELS[t.model]; let messages, day = q.day, question = "";
     if (q.task === "image") {
       const im = Array.isArray(q.images) ? q.images : [];
@@ -122,17 +186,15 @@ async function handler(req) {
     }
     // Sabse zyada jitna lag sakta hai, wo limit ke andar ho tabhi chalao. ~2 akshar = 1 token maan kar.
     const worst = (JSON.stringify(q.task === "image" ? t.ask : messages).length / 2 + RULES.length / 2 + (q.task === "image" ? 20000 : 0) + 2000) * m.in / 1e6 + t.max * m.out / 1e6;
-    if (spent + worst > limit) throw new Stop("LIMIT", `Is mahine ki AI limit ($${limit}) poori hone wali hai. Ab tak $${spent.toFixed(2)} laga.`, 402);
+    if (pv.name === "claude" && spent + worst > limit) throw new Stop("LIMIT", `Is mahine ki AI limit ($${limit}) poori hone wali hai. Ab tak $${spent.toFixed(2)} laga.`, 402);
 
-    const b = await claude(q.task, messages), u = b.usage || {};
-    const inT = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), outT = u.output_tokens || 0;
-    const big = t.model === "haiku" && inT > 100000 ? 5 : 1, usd = (inT * m.in + outT * m.out) * big / 1e6;
-    await db.add("ai_usage", { task: q.task, model: m.id, input_tokens: inT, output_tokens: outT, usd });
-    if (b.stop_reason === "refusal") throw new Stop("REFUSED", "Claude ne is par jawab nahi diya.", 422);
-    let result; try { result = JSON.parse((b.content || []).filter((x) => x.type === "text").map((x) => x.text).join("")); } catch { throw new Stop("CUT", "Jawab adhoora aaya. Dobara try karo.", 502); }
+    const b = await (pv.name === "claude" ? claude : gemini)(pv.key, q.task, messages);
+    await db.add("ai_usage", { task: q.task, model: b.model, input_tokens: b.input, output_tokens: b.output, usd: b.usd });
+    if (b.refused) throw new Stop("REFUSED", "AI ne is par jawab nahi diya.", 422);
+    let result; try { result = fit(t.schema, JSON.parse(b.text.trim().replace(/^```(?:json)?|```$/g, ""))); } catch { throw new Stop("CUT", "Jawab adhoora aaya. Dobara try karo.", 502); }
     if (Array.isArray(result.notes)) result.notes = result.notes.map((x) => ({ kind: String(x?.kind || "").toLowerCase(), text: String(x?.text || "").trim().slice(0, 600) })).filter((x) => x.text && NOTE_KINDS.includes(x.kind)).slice(0, 3);
-    const item = q.task === "image" ? null : (await db.add("ai_items", { kind: q.task, day, question, data: result }))?.[0];
-    return reply({ result, item, spent: spent + usd, limit });
+    const item = q.task === "image" ? null : (await db.add("ai_items", { kind: q.task, day, question, data: { ...result, model: NAMES[b.model] || b.model } }))?.[0];
+    return reply({ result, item, spent: spent + b.usd, ...(await info()) });
   } catch (e) {
     if (!(e instanceof Stop)) console.error(e);
     return reply({ error: { code: e.code || "ERROR", message: e instanceof Stop ? e.message : "AI function mein gadbad hui." } }, e.status || 500);

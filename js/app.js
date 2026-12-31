@@ -91,7 +91,7 @@ async function readFiles(files) {
   const shots = files.filter(f => /^image\//.test(f.type)); files = files.filter(f => !shots.includes(f));
   if (shots.length) {
     if (files.length) toast('Pehle screenshot. Baaki files uske baad dobara chuno.');
-    busy = true; const box = $('#drop b'); if (box) box.textContent = 'Claude screenshot padh raha hai…';
+    busy = true; const box = $('#drop b'); if (box) box.textContent = 'AI screenshot padh raha hai…';
     try { const r = await ai.screenshots(shots); await form(r.day || day, r.data, r.day); } catch (e) { toast(nice(e)); dataView(); } finally { busy = false; }
     return;
   }
@@ -158,7 +158,7 @@ async function form(d, shot, sure = true) {
   let a = {}; try { a = await get('activity', d) || {}; } catch (e) { return toast(nice(e)); }
   if (shot) a = { ...a, ...shot };
   const f = (id, t, v) => `<label>${t}<input id="${id}" inputmode="text" autocomplete="off" value="${v ?? ''}"></label>`;
-  shell('data', `<p><a href="#data" data-act="back">← Wapas</a></p><h1>FII/DII activity</h1><p class="mut">Net number likho, ₹ crore mein. Sell ho to minus lagao. Jo na ho use khaali chhodo.</p>${shot ? `<p class="note">Claude ne screenshot se ye number padhe hain. Save se pehle apne screenshot se milao.${sure ? '' : ' Tareekh nahi mili, wo bhi check karo.'}</p>` : ''}<form id="act" data-day="${d}" data-src="${shot ? 'screenshot' : 'haath se'}"><div class="f3"><label>Din<input id="ad" type="date" value="${d}" max="${today()}" required></label></div>
+  shell('data', `<p><a href="#data" data-act="back">← Wapas</a></p><h1>FII/DII activity</h1><p class="mut">Net number likho, ₹ crore mein. Sell ho to minus lagao. Jo na ho use khaali chhodo.</p>${shot ? `<p class="note">AI ne screenshot se ye number padhe hain. Save se pehle apne screenshot se milao.${sure ? '' : ' Tareekh nahi mili, wo bhi check karo.'}</p>` : ''}<form id="act" data-day="${d}" data-src="${shot ? 'screenshot' : 'haath se'}"><div class="f3"><label>Din<input id="ad" type="date" value="${d}" max="${today()}" required></label></div>
   <h2>Kul</h2><div class="f3">${f('fiiCash', 'FII cash', a.fiiCash)}${f('diiCash', 'DII cash', a.diiCash)}${f('fut', 'FII index futures', a.fut)}${f('opt', 'FII index options', a.opt)}${f('stkFut', 'FII stock futures', a.stkFut)}${f('stkOpt', 'FII stock options', a.stkOpt)}</div>
   <h2>Index futures ke hisse</h2><div class="f3">${INDICES.map((n, i) => f('futS' + i, n, a.futSplit?.[i])).join('')}</div><h2>Index options ke hisse</h2><div class="f3">${INDICES.map((n, i) => f('optS' + i, n, a.optSplit?.[i])).join('')}</div><div id="ferr"></div><button class="go">Save karo</button></form>`);
   scrollTo(0, 0);
