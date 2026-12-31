@@ -58,3 +58,62 @@ export function activityCheck(a) {
   }
   return bad;
 }
+
+// ---------- price action
+// Ek din ke high/low/close se agle din ke pivot aur CPR.
+export function pivots({ h, l, c }) {
+  const p = (h + l + c) / 3, b = (h + l) / 2, t = 2 * p - b;
+  return { p, top: Math.max(t, b), bot: Math.min(t, b), r1: 2 * p - l, s1: 2 * p - h, r2: p + h - l, s2: p - h + l, width: Math.abs(t - b) / p * 100 };
+}
+export const FIB = [0.236, 0.382, 0.5, 0.618, 0.786];
+// days: purane se naye [{h,l,hAt,lAt}], At = us high/low ka waqt (string, bada = baad mein)
+export function fibSwing(days) {
+  if (!days.length) return null;
+  let H = days[0], L = days[0];
+  for (const d of days) { if (d.h > H.h) H = d; if (d.l < L.l) L = d; }
+  return fibFrom(H.h, L.l, H.hAt > L.lAt);
+}
+export function fibFrom(high, low, up) {
+  return high > low ? { high, low, up, lv: FIB.map(r => [r, up ? high - (high - low) * r : low + (high - low) * r]) } : null;
+}
+export function levels({ ohlc, fib, chain }) {
+  const L = [], add = (fam, name, v) => L.push({ fam, name, v });
+  if (ohlc) {
+    const p = pivots(ohlc);
+    add('pivot', 'Pivot', p.p); add('pivot', 'CPR upar', p.top); add('pivot', 'CPR neeche', p.bot);
+    add('pivot', 'R1', p.r1); add('pivot', 'S1', p.s1); add('pivot', 'R2', p.r2); add('pivot', 'S2', p.s2);
+    add('price', 'Din ka high', ohlc.h); add('price', 'Din ka low', ohlc.l);
+  }
+  if (fib) for (const [r, v] of fib.lv) add('fib', `Fib ${(r * 100).toFixed(1)}%`, v);
+  if (chain) {
+    const top = k => [...chain].filter(r => r[k] > 0).sort((a, b) => b[k] - a[k]).slice(0, 3);
+    top('co').forEach((r, i) => add('oi', `Call OI #${i + 1}`, r.k)); top('po').forEach((r, i) => add('oi', `Put OI #${i + 1}`, r.k));
+  }
+  return L.sort((a, b) => b.v - a.v);
+}
+// 0.08% ke andar wale levels ek zone. meet = do alag tareeke ek jagah mile.
+export function zones(L, ref) {
+  const out = [], tol = ref * 0.0008;
+  for (const l of L) {
+    const z = out.at(-1);
+    if (z && z.hi - l.v <= tol) { z.lo = l.v; z.names.push(l.name); z.fams.add(l.fam); } else out.push({ hi: l.v, lo: l.v, names: [l.name], fams: new Set([l.fam]) });
+  }
+  return out.map(z => ({ ...z, meet: z.fams.size > 1 }));
+}
+export function resample(rows, m) {
+  if (m === 1) return rows;
+  const out = [];
+  for (const r of rows) {
+    const t = +r[0].slice(0, 2) * 60 + +r[0].slice(3) - 555, b = Math.floor(t / m), l = out.at(-1);
+    if (l?.b === b) { l.r[2] = Math.max(l.r[2], r[2]); l.r[3] = Math.min(l.r[3], r[3]); l.r[4] = r[4]; l.r[5] += r[5] || 0; }
+    else out.push({ b, r: [...r.slice(0, 5), r[5] || 0] });
+  }
+  return out.map(x => x.r);
+}
+// Bina candles ke spot ka andaza: jahan call aur put ka LTP sabse paas ho.
+export function atmStrike(rows, spot) {
+  const ok = spot ? rows : rows.filter(r => r.cp > 0 && r.pp > 0);
+  if (!ok.length) return null;
+  const f = spot ? r => Math.abs(r.k - spot) : r => Math.abs(r.cp - r.pp);
+  return ok.reduce((a, b) => (f(b) < f(a) ? b : a)).k;
+}

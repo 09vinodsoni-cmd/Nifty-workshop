@@ -1,5 +1,5 @@
 // Sirf app ki apni files. Data (Supabase) kabhi cache nahi hota.
-const C = 'nw-1';
+const C = 'nw-2';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('nw-') && x !== C).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

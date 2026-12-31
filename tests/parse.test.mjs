@@ -13,4 +13,9 @@ const f = readRows(parseCSV('"CATEGORY ","DATE ","BUY VALUE","SELL VALUE","NET V
 assert.deepEqual(f.data, { diiCash: 1282.5, fiiCash: 1492.62 }); assert.equal(f.day, '2026-12-31');
 assert.deepEqual(activityCheck({ fut: -1470.15, futSplit: [-1371.47, -96.97, -.68, 0, .38, -1.41], opt: 990.03, optSplit: [144.6, 835.22, -48.15, 0, 57.62, .73] }), []); assert.equal(activityCheck({ fut: 5, futSplit: [1, 1, 1, 1, 0, 0] }).length, 1);
 assert.ok(!expiryEffect(poi[0].data, null)); assert.equal(readRows(parseCSV('a,b\n1,2'), 'z.csv', '2026-01-01').items.length, 0);
+const { pivots, fibSwing, resample, zones, levels } = await import('../js/calc.js');
+const pv = pivots({ h: 110, l: 90, c: 106 }); assert.equal(pv.p, 102); assert.equal(pv.top, 104); assert.equal(pv.bot, 100); assert.equal(pv.r1, 114); assert.equal(pv.s1, 94);
+const fb = fibSwing([{ h: 100, l: 80, hAt: 'a2', lAt: 'a1' }, { h: 120, l: 90, hAt: 'b1', lAt: 'b2' }]); assert.deepEqual([fb.high, fb.low, fb.up, fb.lv[2][1]], [120, 80, true, 100]);
+assert.deepEqual(resample([['09:15', 1, 3, 1, 2, 5], ['09:19', 2, 4, 0, 3, 5], ['09:20', 3, 3, 3, 3, 1]], 5), [['09:15', 1, 4, 0, 3, 10], ['09:20', 3, 3, 3, 3, 1]]);
+assert.ok(zones(levels({ ohlc: { h: 110, l: 90, c: 106 }, fib: { lv: [[0.5, 110.02]] } }), 106).some(z => z.meet && z.names.includes('Din ka high')));
 console.log('parse + calc: sab theek');

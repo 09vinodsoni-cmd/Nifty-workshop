@@ -39,3 +39,14 @@ export async function del(kind, day) {
 export async function all() {
   return cloud ? pages('kind,day,data,source') : [...mem.values()].map(({ kind, day, data, source }) => ({ kind, day, data, source }));
 }
+export async function many(kind, days) {
+  if (!days.length) return {};
+  const d = cloud ? ok(await sb.from('records').select('day,data').eq('kind', kind).in('day', days)) : [...mem.values()].filter(x => x.kind === kind && days.includes(x.day));
+  return Object.fromEntries(d.map(x => [x.day, x.data]));
+}
+// Sirf open/high/low/close, poori candles nahi.
+export async function ohlc(days) {
+  if (!days.length) return {};
+  const d = cloud ? ok(await sb.from('records').select('day,o:data->o,h:data->h,l:data->l,c:data->c').eq('kind', 'candles').in('day', days)) : [...mem.values()].filter(x => x.kind === 'candles' && days.includes(x.day)).map(x => ({ day: x.day, o: x.data.o, h: x.data.h, l: x.data.l, c: x.data.c }));
+  return Object.fromEntries(d.map(({ day, ...x }) => [day, x]));
+}

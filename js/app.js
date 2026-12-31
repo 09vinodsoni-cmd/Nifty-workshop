@@ -1,10 +1,10 @@
 import { auth, cloud, index, get, put, del, all } from './store.js';
 import { parseCSV, readRows, num } from './parse.js';
-import { WHO, poiSummary, expiryEffect, poiBalanced, chainSummary, activityCheck, INDICES } from './calc.js';
+import { poiSummary, expiryEffect, poiBalanced, chainSummary, activityCheck, atmStrike, INDICES } from './calc.js';
+import { $, esc, KIND, iso, today, asDate, fd, n0, n2, nice, toast } from './ui.js';
+import * as ws from './workshop.js';
 
-const $ = s => document.querySelector(s);
-const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const KIND = { poi: 'Client-wise OI', activity: 'FII/DII activity', chain: 'Option chain', candles: 'Candles' };
+
 const ICON = {
   chart: '<path d="M4 20V4M4 20h16M9 15V9M9 7v2M9 15v2M15 12V6M15 4v2M15 12v3"/>',
   workshop: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 9h16M9 9v11"/>',
@@ -15,22 +15,11 @@ const ICON = {
 const NAV = [['chart', 'Nifty chart', 'Chart'], ['workshop', 'Workshop', 'Workshop'], ['data', 'Data', 'Data'], ['journal', 'Journal', 'Journal'], ['notebook', 'AI ki notebook', 'Notebook']];
 const SOON = {
   chart: ['Nifty chart', 'Live price, saare timeframe aur drawing tools yahan aayenge. Ye Step 5 hai, Angel One account judne ke baad.'],
-  workshop: ['Workshop', 'Ek din ka poora data ek page par, OI charts ke saath. Ye Step 2 hai.'],
   journal: ['Journal', 'Expectation vs result, trades aur galtiyan. Ye Step 4 hai.'],
   notebook: ['AI ki notebook', 'AI jo yaad rakhega wo yahan dikhega aur aap use sudhar sakoge. Ye Step 3 hai.'],
 };
-const p2 = x => String(x).padStart(2, '0');
-const iso = d => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
-const today = () => iso(new Date());
-const asDate = d => new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8));
-const fd = d => asDate(d).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-const n0 = x => x == null ? '–' : Math.round(x).toLocaleString('en-IN');
-const n2 = x => x == null ? '–' : x.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const sg = (x, f = n0) => x == null ? '–' : `<span class="${x < 0 ? 'dn' : 'up'}">${x > 0 ? '+' : ''}${f(x)}</span>`;
-let list = [], day = today(), pending = null, busy = false, tt;
-function toast(t) { $('#toast').textContent = t; $('#toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => { $('#toast').hidden = true; }, 5000); }
+let list = [], day = today(), pending = null, busy = false;
 const has = (k, d) => list.find(x => x.kind === k && x.day === d);
-const nice = e => /fetch|network/i.test(e.message) ? 'Internet ya Supabase se connection nahi hua. Dobara try karo.' : e.message;
 
 // ---------- shell
 function login(err = '') {
@@ -43,10 +32,21 @@ function shell(view, body) {
 }
 async function route() {
   const [v, kind, d] = location.hash.slice(1).split('/');
-  const view = NAV.some(x => x[0] === v) ? v : 'data';
+  const view = NAV.some(x => x[0] === v) ? v : 'workshop';
+  if (view === 'workshop') return workshop(kind);
   if (view !== 'data') return shell(view, `<h1>${SOON[view][0]}</h1><p>${SOON[view][1]}</p><p><a href="#data">Data section kholo</a></p>`);
   if (KIND[kind] && /^\d{4}-\d\d-\d\d$/.test(d || '')) return detail(kind, d);
   dataView();
+}
+
+async function workshop(want) {
+  const here = location.hash, d = ws.pickDay(list, want), y = $('.head') ? scrollY : 0;
+  if (!d) return shell('workshop', '<h1>Workshop</h1><p>Abhi koi data nahi hai. Pehle Data section mein apni sheet daalo.</p><p><a href="#data">Data section kholo</a></p>');
+  if (!$('.head')) shell('workshop', '<p>Din khul raha hai…</p>');
+  try {
+    if (!await ws.load(list, d) || location.hash !== here) return;
+    shell('workshop', ws.html()); ws.draw(); scrollTo(0, y); day = d;
+  } catch (e) { if (location.hash === here) shell('workshop', `<h1>Din nahi khula</h1><p>${esc(nice(e))}</p><button data-act="retry">Dobara try karo</button>`); }
 }
 
 // ---------- data section
@@ -127,12 +127,11 @@ async function detail(kind, d) {
     if (kind === 'poi') {
       const pd = list.filter(r => r.kind === 'poi' && r.day < d).map(r => r.day).sort().pop(), pv = pd && await get('poi', pd), s = poiSummary(x, pv);
       if (location.hash !== here) return;
-      const c = (w, k) => `<td>${sg(s[w].net[k])}<small>${s[w].change ? (s[w].change[k] > 0 ? '+' : '') + n0(s[w].change[k]) : ''}</small></td>`;
-      h = `${expiryEffect(x, pv) ? '<p class="note">Expiry ka asar: kul option OI 20% se zyada gira. Aaj ka badlaav nayi position nahi batata.</p>' : ''}<div class="scroll"><table><thead><tr><th>Kaun</th><th>Index futures</th><th>Calls</th><th>Puts</th><th>Bias</th><th>Bias intraday</th><th>Bias overall</th></tr></thead><tbody>${WHO.map(([k, n]) => `<tr><td><b>${n}</b></td>${c(k, 'fut')}${c(k, 'call')}${c(k, 'put')}<td>${sg(s[k].bias)}</td><td>${sg(s[k].intraday)}</td><td>${sg(s[k].overall)}</td></tr>`).join('')}</tbody></table></div><p class="mut" style="margin-top:12px">Bada number = net contracts (long − short). Chhota number = ${pd ? fd(pd) + ' se badlaav' : 'pichhla din nahi hai'}. Formulas aapki sheet wale hain.</p>`;
-    } else if (kind === 'activity') h = bars(x) + `<p style="margin-top:16px"><button data-act="form" data-day="${d}">Number badlo</button></p>`;
+      h = `${expiryEffect(x, pv) ? '<p class="note">Expiry ka asar: kul option OI 20% se zyada gira. Aaj ka badlaav nayi position nahi batata.</p>' : ''}${ws.poiTable(s, pd)}`;
+    } else if (kind === 'activity') h = ws.bars(x) + `<p style="margin-top:16px"><button data-act="form" data-day="${d}">Number badlo</button></p>`;
     else if (kind === 'chain') {
       const s = chainSummary(x.rows);
-      h = `<p>PCR <b>${s.pcr == null ? '–' : s.pcr.toFixed(2)}</b> · Max pain <b>${n0(s.maxPain)}</b> · ${x.rows.length} strikes${x.expiry ? ' · Expiry ' + fd(x.expiry) : ''}</p><div class="scroll" style="max-height:65vh"><table><thead><tr><th>Strike</th><th>Call OI</th><th>Call change</th><th>Call LTP</th><th>Put LTP</th><th>Put change</th><th>Put OI</th></tr></thead><tbody>${x.rows.map(r => `<tr><td><b>${n0(r.k)}</b></td><td>${n0(r.co)}</td><td>${sg(r.cc)}</td><td>${n2(r.cp)}</td><td>${n2(r.pp)}</td><td>${sg(r.pc)}</td><td>${n0(r.po)}</td></tr>`).join('')}</tbody></table></div>`;
+      h = `<p>PCR <b>${s.pcr == null ? '–' : s.pcr.toFixed(2)}</b> · Max pain <b>${n0(s.maxPain)}</b> · ${x.rows.length} strikes${x.expiry ? ' · Expiry ' + fd(x.expiry) : ''}</p>${ws.chainTable(x.rows, atmStrike(x.rows))}`;
     } else {
       const hr = []; for (const r of x.rows) { const k = r[0].slice(0, 2), l = hr.at(-1); if (l?.[0] === k) { l[2] = Math.max(l[2], r[2]); l[3] = Math.min(l[3], r[3]); l[4] = r[4]; } else hr.push([k, r[1], r[2], r[3], r[4]]); }
       h = `<p>Open <b>${n2(x.o)}</b> · High <b>${n2(x.h)}</b> · Low <b>${n2(x.l)}</b> · Close <b>${n2(x.c)}</b></p><p class="mut">${x.rows.length} candles, ${x.rows[0][0]} se ${x.last}. Neeche ghante-wise.</p><div class="scroll"><table><thead><tr><th>Ghanta</th><th>Open</th><th>High</th><th>Low</th><th>Close</th></tr></thead><tbody>${hr.map(r => `<tr><td>${r[0]}:00</td>${r.slice(1).map(v => `<td>${n2(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
@@ -141,17 +140,10 @@ async function detail(kind, d) {
     shell('data', `<p><a href="#data">← Data</a></p><h1>${KIND[kind]}</h1><p class="mut">${fd(d)}${m?.source ? ' · ' + esc(m.source) : ''}</p>${h}<p style="margin-top:28px"><button data-del="${kind}/${d}">Ye data hatao</button></p>`);
   } catch (e) { if (location.hash === here) shell('data', `<h1>Data nahi khula</h1><p>${esc(nice(e))}</p><a href="#data">Wapas Data par</a>`); }
 }
-function bars(a) {
-  const group = v => Math.max(1, ...v.filter(x => x != null).map(Math.abs));
-  const one = (t, v, mx, sub) => { const w = v == null ? 0 : Math.abs(v) / mx * 50; return `<div class="bar${sub ? ' sub' : ''}"><span>${t}</span><i style="--l:${v < 0 ? 50 - w : 50}%;--w:${w}%;--c:var(--${v < 0 ? 'dn' : 'up'})"></i><span>${sg(v, n2)}</span></div>`; };
-  const mx = group([a.fiiCash, a.diiCash, a.fut, a.opt, a.stkFut, a.stkOpt]);
-  const split = (t, v, s) => s?.some(x => x != null) ? `<details open><summary><span style="flex:1">${one(t, v, mx)}</span></summary>${INDICES.map((n, i) => one(n, s[i], group(s), 1)).join('')}</details>` : one(t, v, mx);
-  return `<p class="mut">Net buy / (sell), ₹ crore</p>${one('FII cash', a.fiiCash, mx)}${one('DII cash', a.diiCash, mx)}${split('FII index futures', a.fut, a.futSplit)}${split('FII index options', a.opt, a.optSplit)}${one('FII stock futures', a.stkFut, mx)}${one('FII stock options', a.stkOpt, mx)}<p class="mut">Index options ka + ye nahi batata ki call kharida ya put.</p>`;
-}
 async function form(d) {
   let a = {}; try { a = await get('activity', d) || {}; } catch (e) { return toast(nice(e)); }
   const f = (id, t, v) => `<label>${t}<input id="${id}" inputmode="text" autocomplete="off" value="${v ?? ''}"></label>`;
-  shell('data', `<p><a href="#data" data-act="back">← Data</a></p><h1>FII/DII activity</h1><p class="mut">Net number likho, ₹ crore mein. Sell ho to minus lagao. Jo na ho use khaali chhodo.</p><form id="act" data-day="${d}"><div class="f3"><label>Din<input id="ad" type="date" value="${d}" max="${today()}" required></label></div>
+  shell('data', `<p><a href="#data" data-act="back">← Wapas</a></p><h1>FII/DII activity</h1><p class="mut">Net number likho, ₹ crore mein. Sell ho to minus lagao. Jo na ho use khaali chhodo.</p><form id="act" data-day="${d}"><div class="f3"><label>Din<input id="ad" type="date" value="${d}" max="${today()}" required></label></div>
   <h2>Kul</h2><div class="f3">${f('fiiCash', 'FII cash', a.fiiCash)}${f('diiCash', 'DII cash', a.diiCash)}${f('fut', 'FII index futures', a.fut)}${f('opt', 'FII index options', a.opt)}${f('stkFut', 'FII stock futures', a.stkFut)}${f('stkOpt', 'FII stock options', a.stkOpt)}</div>
   <h2>Index futures ke hisse</h2><div class="f3">${INDICES.map((n, i) => f('futS' + i, n, a.futSplit?.[i])).join('')}</div><h2>Index options ke hisse</h2><div class="f3">${INDICES.map((n, i) => f('optS' + i, n, a.optSplit?.[i])).join('')}</div><div id="ferr"></div><button class="go">Save karo</button></form>`);
   scrollTo(0, 0);
@@ -177,11 +169,13 @@ document.addEventListener('submit', async e => {
       if (c.length && warned !== key) { warned = key; return err(c.join('. ') + '. Sahi hai to dobara Save dabao.'); }
       if (d !== e.target.dataset.day && has('activity', d) && warned !== key + d) { warned = key + d; return err(`${fd(d)} ka data pehle se hai. Badalna hai to dobara Save dabao.`); }
       await put([{ kind: 'activity', day: d, data: o, source: 'haath se' }]); list = await index(); day = d;
-      if (location.hash === `#data/activity/${d}`) route(); else location.hash = `data/activity/${d}`; toast('Save ho gaya.');
+      if (/^#?(workshop|$)/.test(location.hash)) { const h = `#workshop/${d}`; if (location.hash === h) route(); else location.hash = h; } else if (location.hash === `#data/activity/${d}`) route(); else location.hash = `data/activity/${d}`; toast('Save ho gaya.');
     }
   } catch (x) { if (e.target.id === 'login') login(/invalid/i.test(x.message) ? 'Email ya password galat hai.' : nice(x)); else toast('Save nahi hua: ' + nice(x)); } finally { b.disabled = false; }
 });
 document.addEventListener('change', e => {
+  if (e.target.id === 'wday' && e.target.value) location.hash = 'workshop/' + e.target.value;
+  if (/^fib/.test(e.target.id)) ws.fibChange();
   if (e.target.id === 'files') { const f = [...e.target.files]; if (f.length) readFiles(f); }
   if (e.target.id === 'day' && e.target.value) { const old = day; day = e.target.value; for (const i of pending?.items || []) if (i.guessed && i.day === old) i.day = day; if (pending) dataView(); }
 });
@@ -190,10 +184,13 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('button,[data-act]'); if (!b) return; const s = b.dataset;
   try {
     if (s.open) location.hash = 'data/' + s.open;
-    else if (s.need) { const [k, d] = s.need.split('/'); day = d; if (k === 'activity') await form(d); else { dataView(); $('#drop').scrollIntoView({ block: 'center' }); toast(`${fd(d)} chun li. Ab ${KIND[k]} ki file chuno.`); } }
+    else if (s.need) { const [k, d] = s.need.split('/'); day = d; if (k === 'activity') await form(d); else { if (location.hash !== '#data') { history.pushState(null, '', '#data'); } dataView(); $('#drop').scrollIntoView({ block: 'center' }); toast(`${fd(d)} chun li. Ab ${KIND[k]} ki file chuno.`); } }
     else if (s.del) { if (b.dataset.sure) { const [k, d] = s.del.split('/'); b.disabled = true; await del(k, d); list = await index(); location.hash = 'data'; toast('Hata diya.'); } else { b.dataset.sure = 1; b.textContent = 'Pakka hatao? Wapas nahi aayega'; } }
     else if (s.act === 'form') await form(s.day || day);
-    else if (s.act === 'back') { if (location.hash === '#data' || !location.hash) { e.preventDefault(); dataView(); } }
+    else if (s.act === 'back') { e.preventDefault(); route(); }
+    else if (s.act === 'retry') route();
+    else if (s.goday) location.hash = 'workshop/' + s.goday;
+    else if (s.ws) { ws.setting(s.ws, s.v); const y = scrollY, open = [...document.querySelectorAll('main details')].map(x => x.open); shell('workshop', ws.html()); document.querySelectorAll('main details').forEach((x, i) => { x.open = open[i]; }); ws.draw(); scrollTo(0, y); $(`[data-ws="${s.ws}"][data-v="${s.v}"]`)?.focus({ preventScroll: true }); }
     else if (s.act === 'more') { shown += 60; dataView(); }
     else if (s.act === 'cancel') { pending = null; dataView(); }
     else if (s.act === 'save') { if (busy) return; busy = true; b.disabled = true; try { const n = pending.items.length; await saveItems(pending.items); pending = null; toast(`${n} cheezein save ho gayi.`); } finally { busy = false; } dataView(); }
@@ -201,7 +198,18 @@ document.addEventListener('click', async e => {
     else if (s.act === 'out') { await auth.signOut(); login(); }
   } catch (x) { b.disabled = false; toast(nice(x)); }
 });
-addEventListener('hashchange', () => { if ($('.shell')) route(); });
+// ---------- charts: hover, click, size
+const tip = $('#tip');
+function hover(e) {
+  const t = e.target.closest?.('[data-tip]'); if (!t) { tip.hidden = true; return; }
+  tip.textContent = t.dataset.tip; tip.hidden = false;
+  const w = tip.offsetWidth, h = tip.offsetHeight; tip.style.left = Math.max(8, Math.min(innerWidth - w - 8, e.clientX + (e.clientX > innerWidth / 2 ? -w - 14 : 14))) + 'px'; tip.style.top = Math.max(8, Math.min(innerHeight - h - 8, e.clientY - h - 12)) + 'px';
+}
+document.addEventListener('pointermove', hover); document.addEventListener('pointerdown', hover);
+addEventListener('scroll', () => { tip.hidden = true; }, { passive: true });
+document.addEventListener('click', e => { const d = e.target.closest?.('[data-day].hit')?.dataset.day; if (d && !matchMedia('(pointer:coarse)').matches) location.hash = 'workshop/' + d; });
+let lastW = innerWidth; addEventListener('resize', () => { if (innerWidth !== lastW) { lastW = innerWidth; if ($('.chart')) ws.draw(); } });
+addEventListener('hashchange', () => { tip.hidden = true; if ($('.shell')) route(); });
 addEventListener('beforeunload', e => { if (busy) e.preventDefault(); });
 
 // ---------- start
