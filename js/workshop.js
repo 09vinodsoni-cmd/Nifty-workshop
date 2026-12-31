@@ -71,13 +71,14 @@ export function html() {
   const atm = rows && atmStrike(rows, V.px[day]?.c);
   return `<div class="head"><div><h1>${fd(day)}</h1><p class="mut">${all.includes(day) ? 'Workshop' : 'Is din ka koi data nahi hai'}</p></div><div class="row"><button data-goday="${prev || ''}"${prev ? '' : ' disabled'} aria-label="Pichhla din">‹</button><input id="wday" type="date" value="${day}" max="${today()}" aria-label="Date chuno"><button data-goday="${next || ''}"${next ? '' : ' disabled'} aria-label="Agla din">›</button></div></div>
   ${summary()}
+  <section id="review"></section>
   <section><h2>FII/DII activity</h2>${V.act ? bars(V.act) : need('activity', day)}</section>
   <section><h2>Client-wise OI</h2>${s ? `<div class="row sp">${ch.legend()}${seg('people', ui.people, [['net', 'Net'], ['change', 'Aaj ka badlaav']])}</div><div class="chart" id="c-people" data-label="Client-wise net OI"></div>` : need('poi', day)}
   ${V.days.length > 1 ? `<h3>Pichhle ${V.days.length} din</h3><div class="chart" id="c-trend" data-label="Nifty close aur net bias"></div><p class="mut">Net bias = futures + call − put. Computer par kisi din par click karke wo din khol sakte ho.</p>` : ''}${s ? `<details><summary>Poori table</summary>${poiTable(s, V.prevPoi)}</details>` : ''}</section>
   <section><h2>OI aur change in OI</h2>${rows ? `<div class="row sp">${seg('oi', ui.oi, [['oi', 'OI'], ['chg', 'Change in OI']])}${seg('n', ui.n, [[10, '±10 strikes'], [20, '±20'], [999, 'Saare']])}</div><div class="chart" id="c-oi" data-label="Strike-wise call aur put OI"></div><p class="mut">${ui.oi === 'chg' ? 'Bhara bar = OI juda, khaali bar = OI ghata. ' : ''}Shaded line = ATM. Bada OI kisne becha ya kharida, ye option chain se pata nahi chalta.</p><details><summary>Option chain table</summary>${V.chain.expiry ? `<p class="mut">Expiry ${fd(V.chain.expiry)}</p>` : ''}${chainTable(rows, atm)}</details>` : need('chain', day)}</section>
   <section><h2>Price action</h2>${V.candles ? `<div class="row sp">${seg('tf', ui.tf, [[1, '1 min'], [5, '5 min'], [15, '15 min'], [60, '1 ghanta']])}<span class="mut">${V.prevPx ? 'Lines: is din ka CPR, pichhle din ka high (PDH) aur low (PDL)' : ''}</span></div><div class="chart" id="c-px" data-label="Din ki candles"></div><div id="lv">${levelsHTML()}</div>` : need('candles', day)}</section>
   <section><h2>AI partner</h2><div id="ai"></div></section>
-  <section class="soon"><h2>Agle din ki expectation</h2><p class="mut">Expectation aur confidence meter yahan aayega. Step 4.</p></section>`;
+  <section><h2>Agle din ki expectation</h2><div id="plan"></div></section>`;
 }
 export function draw() {
   if (!V) return; const { day } = V, q = i => $('#' + i);

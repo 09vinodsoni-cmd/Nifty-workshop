@@ -66,3 +66,13 @@ export async function notes() { return cloud ? ok(await sb.from('notes').select(
 export async function addNote(n) { return ok(await sb.from('notes').insert(n).select().single()); }
 export async function editNote(id, n) { ok(await sb.from('notes').update(n).eq('id', id)); }
 export async function delNote(id) { ok(await sb.from('notes').delete().eq('id', id)); }
+
+// ---------- expectation, review, trades
+const table = async (t, order) => cloud ? ok(await sb.from(t).select('*').order(order).limit(1000)) : [];
+export const expectations = () => table('expectations', 'day');
+export const reviews = () => table('reviews', 'day');
+export const trades = () => table('trades', 'day');
+export async function putExp(e) { return ok(await sb.from('expectations').upsert(e, { onConflict: 'user_id,day' }).select().single()); }
+export async function putReview(day, note) { return ok(await sb.from('reviews').upsert({ day, note }, { onConflict: 'user_id,day' }).select().single()); }
+export async function putTrade(t) { return ok(await sb.from('trades').upsert(t).select().single()); }
+export async function delTrade(id) { ok(await sb.from('trades').delete().eq('id', id)); }

@@ -1,9 +1,11 @@
+import * as st from './store.js';
 import { auth, cloud, index, get, put, del, all } from './store.js';
 import { parseCSV, readRows, num } from './parse.js';
 import { poiSummary, expiryEffect, poiBalanced, chainSummary, activityCheck, atmStrike, INDICES } from './calc.js';
 import { $, esc, KIND, iso, today, asDate, fd, n0, n2, nice, toast } from './ui.js';
 import * as ws from './workshop.js';
 import * as ai from './ai.js';
+import * as plan from './plan.js';
 
 
 const ICON = {
@@ -16,7 +18,6 @@ const ICON = {
 const NAV = [['chart', 'Nifty chart', 'Chart'], ['workshop', 'Workshop', 'Workshop'], ['data', 'Data', 'Data'], ['journal', 'Journal', 'Journal'], ['notebook', 'AI ki notebook', 'Notebook']];
 const SOON = {
   chart: ['Nifty chart', 'Live price, saare timeframe aur drawing tools yahan aayenge. Ye Step 5 hai, Angel One account judne ke baad.'],
-  journal: ['Journal', 'Expectation vs result, trades aur galtiyan. Ye Step 4 hai.'],
 };
 let list = [], day = today(), pending = null, busy = false;
 const has = (k, d) => list.find(x => x.kind === k && x.day === d);
@@ -35,6 +36,7 @@ async function route() {
   const view = NAV.some(x => x[0] === v) ? v : 'workshop';
   if (view === 'workshop') return workshop(kind);
   if (view === 'notebook') return notebook();
+  if (view === 'journal') return journal();
   if (view !== 'data') return shell(view, `<h1>${SOON[view][0]}</h1><p>${SOON[view][1]}</p><p><a href="#data">Data section kholo</a></p>`);
   if (KIND[kind] && /^\d{4}-\d\d-\d\d$/.test(d || '')) return detail(kind, d);
   dataView();
@@ -44,13 +46,17 @@ async function notebook() {
   if (!$('#noteform')) shell('notebook', '<p>Khul raha hai…</p>');
   const h = await ai.notebook(); if (location.hash !== '#notebook') return; const y = scrollY; shell('notebook', h); scrollTo(0, y); if (!$('#nbmoney').innerHTML) ai.money();
 }
-const mountAI = () => ai.mount(ws.current().day, () => ({ V: ws.current(), list, fib: ws.fibNow() }));
+async function journal() {
+  shell('journal', '<p>Khul raha hai…</p>'); if (cloud) await plan.sync(list); if (location.hash === '#journal') shell('journal', plan.journal());
+}
+const expCtx = d => { const e = plan.expFor(d); return e && { kis_din_likhi: e.day, socha: e.dir, confidence: +e.pct, support: e.sup, resistance: e.res, kyun: e.why, trigger: e.trig, galat_kab: e.inval, meter_ki_wajah: e.basis?.me }; };
+const mountAI = () => { const d = ws.current().day; plan.mount(d); ai.mount(d, () => ({ V: ws.current(), list, fib: ws.fibNow(), past: plan.past(d), exp: expCtx(d), onDecode: plan.paintPlan })); };
 async function workshop(want) {
   const here = location.hash, d = ws.pickDay(list, want), y = $('.head') ? scrollY : 0;
   if (!d) return shell('workshop', '<h1>Workshop</h1><p>Abhi koi data nahi hai. Pehle Data section mein apni sheet daalo.</p><p><a href="#data">Data section kholo</a></p>');
   if (!$('.head')) shell('workshop', '<p>Din khul raha hai…</p>');
   try {
-    if (!await ws.load(list, d) || location.hash !== here) return;
+    const [ok] = await Promise.all([ws.load(list, d), cloud && plan.sync(list)]); if (!ok || location.hash !== here) return;
     shell('workshop', ws.html()); ws.draw(); mountAI(); scrollTo(0, y); day = d;
   } catch (e) { if (location.hash === here) shell('workshop', `<h1>Din nahi khula</h1><p>${esc(nice(e))}</p><button data-act="retry">Dobara try karo</button>`); }
 }
@@ -175,7 +181,7 @@ let warned = '';
 document.addEventListener('submit', async e => {
   e.preventDefault(); const b = e.target.querySelector('button.go'); if (e.target.id !== 'aiform') b.disabled = true;
   try {
-    if (await ai.submit(e.target, notebook)) return;
+    if (await plan.submit(e.target) || await ai.submit(e.target, notebook)) return;
     if (e.target.id === 'login') { await auth.signIn($('#em').value.trim(), $('#pw').value); await enter(); }
     if (e.target.id === 'act') {
       const { o, bad } = readForm(), d = $('#ad').value, err = m => { $('#ferr').innerHTML = `<p class="note">${esc(m)}</p>`; };
@@ -199,7 +205,8 @@ for (const t of ['dragover', 'dragleave', 'drop']) document.addEventListener(t, 
 document.addEventListener('click', async e => {
   const b = e.target.closest('button,[data-act]'); if (!b) return; const s = b.dataset;
   try {
-    if (s.ai) await ai.click(b, notebook);
+    if (s.p) await plan.click(b);
+    else if (s.ai) await ai.click(b, notebook);
     else if (s.open) location.hash = 'data/' + s.open;
     else if (s.need) { const [k, d] = s.need.split('/'); day = d; if (k === 'activity') await form(d); else { if (location.hash !== '#data') { history.pushState(null, '', '#data'); } dataView(); $('#drop').scrollIntoView({ block: 'center' }); toast(`${fd(d)} chun li. Ab ${KIND[k]} ki file chuno.`); } }
     else if (s.del) { if (b.dataset.sure) { const [k, d] = s.del.split('/'); b.disabled = true; await del(k, d); list = await index(); location.hash = 'data'; toast('Hata diya.'); } else { b.dataset.sure = 1; b.textContent = 'Pakka hatao? Wapas nahi aayega'; } }
@@ -211,7 +218,7 @@ document.addEventListener('click', async e => {
     else if (s.act === 'more') { shown += 60; dataView(); }
     else if (s.act === 'cancel') { pending = null; dataView(); }
     else if (s.act === 'save') { if (busy) return; busy = true; b.disabled = true; try { const n = pending.items.length; await saveItems(pending.items); pending = null; toast(`${n} cheezein save ho gayi.`); } finally { busy = false; } dataView(); }
-    else if (s.act === 'backup') { b.disabled = true; const r = await all(), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'nifty-workshop', v: 1, records: r })], { type: 'application/json' })); a.download = `nifty-workshop-backup-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); b.disabled = false; }
+    else if (s.act === 'backup') { b.disabled = true; if (cloud) await plan.sync(list); const r = await all(), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'nifty-workshop', v: 1, records: r, ...(cloud ? { notes: await st.notes().catch(() => []), ...plan.extra() } : {}) })], { type: 'application/json' })); a.download = `nifty-workshop-backup-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); b.disabled = false; }
     else if (s.act === 'out') { await auth.signOut(); login(); }
   } catch (x) { b.disabled = false; toast(nice(x)); }
 });

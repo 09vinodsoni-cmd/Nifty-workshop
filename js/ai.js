@@ -18,7 +18,7 @@ export async function mount(day, ctx) {
   if (S.day !== day) { S.day = day; S.items = []; S.err = ''; S.load = true; }
   paint();
   if (!S.load) return; S.load = false;
-  try { const [x, nn] = await Promise.all([st.aiItems(day), st.notes()]); S.known = new Set(nn.map(n => n.body)); if (S.day === day) { S.items = x; paint(); } } catch (e) { if (S.day === day) { S.err = setup(e.message); paint(); } }
+  try { const [x, nn] = await Promise.all([st.aiItems(day), st.notes()]); S.known = new Set(nn.map(n => n.body)); if (S.day === day) { S.items = x; paint(); S.get().onDecode(); } } catch (e) { if (S.day === day) { S.err = setup(e.message); paint(); } }
   if (!S.money) money();
 }
 export async function money() { try { S.money = await st.ai({ task: 'status' }); if (!S.money.key) S.err = 'AI ki API key abhi Supabase mein nahi daali gayi.'; } catch (e) { S.err ||= e.message; } paint(); const m = $('#nbmoney'); if (m) m.innerHTML = meter(); }
@@ -27,7 +27,13 @@ const F = [['fii', 'FII kya kar raha hai'], ['retail', 'Retail kahan phans sakta
 const text = v => Array.isArray(v) ? (v.length ? `<ul>${v.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '') : v ? `<p>${esc(v)}</p>` : '';
 const props = i => (i.data.notes || []).map((n, k) => { const id = `${i.id}:${k}`; return S.seen.has(id) || S.known.has(n.text) ? '' : `<div class="prop"><div><small>${KINDS[n.kind] || n.kind}</small>${esc(n.text)}</div><div class="row"><button data-ai="keep" data-v="${id}">Yaad rakho</button><button data-ai="skip" data-v="${id}">Nahi</button></div></div>`; }).join('');
 const notesBox = i => { const p = props(i); return p ? `<p class="mut" style="margin:14px 0 4px">Kya ye notebook mein yaad rakhun?</p>${p}` : ''; };
+// Decode ki rai, expectation form ke liye.
+export function opinion(day) {
+  const d = S.day === day && S.items.filter(x => x.kind === 'decode').at(-1)?.data; if (!d || !['up', 'down', 'range'].includes(d.rai_dir)) return null;
+  const first = v => (v || []).map(x => String(x).match(/\d{2},?\d{3}(\.\d+)?/)?.[0].replace(',', '')).find(Boolean) || ''; return { dir: d.rai_dir, why: d.rai_kyun || '', sup: first(d.support), res: first(d.resistance) };
+}
 export function paint() {
+  const rv = $('#aireview'); if (rv) { const x = S.items.filter(i => i.kind === 'review').at(-1); rv.innerHTML = `${x ? `<dl class="kv">${[['nateeja', 'Nateeja'], ['kya_dikha', 'Pehle se kya dikh raha tha'], ['kya_chhoota', 'Kya chhoota'], ['agli_baar', 'Agli baar']].filter(([k]) => x.data[k]).map(([k, t]) => `<div><dt>${t}</dt><dd>${esc(x.data[k])}</dd></div>`).join('')}</dl>${notesBox(x)}` : ''}<p><button data-ai="review"${S.busy ? ' disabled' : ''}>${S.busy === 'review' ? 'AI dekh raha hai…' : x ? 'AI se dobara poochho' : 'AI se poochho: kyun sahi ya galat nikli'}</button></p>`; }
   const el = $('#ai'); if (!el) return; const y = scrollY, act = document.activeElement?.id === 'aiq';
   if (!st.cloud) { el.innerHTML = '<p class="mut">Demo mode mein AI nahi chalta.</p>'; return; }
   const dec = S.items.filter(x => x.kind === 'decode').at(-1), chat = S.items.filter(x => x.kind === 'chat');
@@ -39,13 +45,13 @@ export function paint() {
   <form id="aiform"><label for="aiq">Is din ke data par</label><textarea id="aiq" rows="3" maxlength="2000" placeholder="Jaise: FII ke put kyun badhe? Ya: yaad rakho, main expiry ke din trade nahi leta">${esc(S.q)}</textarea><button class="go"${S.busy ? ' disabled' : ''}>Bhejo</button></form>${meter()}`;
   scrollTo(0, y); if (act) { const q = $('#aiq'); q.focus({ preventScroll: true }); q.setSelectionRange(q.value.length, q.value.length); }
 }
-async function run(task, extra = {}) {
-  if (S.busy) return; const day = S.day, { V, list, fib } = S.get();
+async function run(task, extra = {}, more = {}) {
+  if (S.busy) return; const day = S.day, { V, list, fib, past } = S.get();
   if (!V || V.day !== day) return; if (!V.poi[day] && !V.px[day] && !V.chain && !V.act) return toast('Is din ka koi data nahi hai. Pehle upload karo.');
   S.busy = task; S.err = ''; paint();
   try {
     const days = [...new Set(list.filter(x => x.kind === 'candles' && x.day <= day).map(x => x.day))].sort().slice(-130), long = await st.ohlc(days);
-    const r = await st.ai({ task, day, context: build(V, long, fib), ...extra });
+    const r = await st.ai({ task, day, context: { ...build(V, long, fib, past), ...more }, ...extra });
     S.money = { ...S.money, spent: r.spent, limit: r.limit, provider: r.provider, today: r.today }; if (S.day === day && r.item) S.items.push(r.item);
     return true;
   } catch (e) { S.err = e.message; } finally { S.busy = ''; paint(); }
@@ -74,7 +80,7 @@ const note = x => N.edit === x.id ? `<form class="nt" data-note="${x.id}"><label
 // app.js se aane wale click aur submit. redraw = notebook dobara banao.
 export async function click(b, redraw) {
   const { ai: a, v } = b.dataset;
-  if (a === 'decode') await run('decode'); else if (a === 'keep') { b.disabled = true; await keep(v); } else if (a === 'skip') { saw(v); paint(); }
+  if (a === 'decode') { if (await run('decode')) S.get().onDecode(); } else if (a === 'review') { if (!await run('review', {}, { expectation: S.get().exp })) toast(S.err); } else if (a === 'keep') { b.disabled = true; await keep(v); } else if (a === 'skip') { saw(v); paint(); }
   else if (a === 'edit') { N.edit = v; redraw(); } else if (a === 'cancel') { N.edit = ''; redraw(); }
   else if (a === 'del') { if (b.dataset.sure) { await st.delNote(v); redraw(); } else { b.dataset.sure = 1; b.textContent = 'Pakka hatao?'; } }
 }
