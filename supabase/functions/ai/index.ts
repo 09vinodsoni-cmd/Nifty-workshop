@@ -7,10 +7,13 @@ const MODELS = {
 };
 // Free key ke model. Google ka kharcha 0 maana gaya hai; billing chalu karo to ye code badalna hoga.
 const GEMINI = {
-  decode: { id: "gemini-4-hydrogen", level: "MEDIUM", max: 24000 },
-  chat: { id: "gemini-3.5-flash-lite", level: "MEDIUM", max: 8000 },
-  image: { id: "gemini-3.5-flash-lite", level: "LOW", max: 8000 },
+  // decode: pehle Hydrogen; time ya limit nikal jaye to Flash-Lite, taaki jawab phir bhi mile.
+  decode: [{ id: "gemini-4-hydrogen", level: "LOW", max: 16000 }, { id: "gemini-3.5-flash-lite", level: "MEDIUM", max: 12000 }],
+  chat: [{ id: "gemini-3.5-flash-lite", level: "LOW", max: 6000 }],
+  image: [{ id: "gemini-3.5-flash-lite", level: "LOW", max: 8000 }],
 };
+// Supabase free plan function ko 150 second mein band kar deta hai, isliye usse pehle jawab dena hai.
+const BOOT = Date.now(), LIFE = 138000;
 const NAMES = { "claude-sonnet-5-6": "Claude Sonnet 5.6", "claude-haiku-5-5": "Claude Haiku 5.5", "gemini-4-hydrogen": "Gemini 4 Hydrogen", "gemini-3.5-flash-lite": "Gemini 3.5 Flash-Lite" };
 function provider() {
   const c = Deno.env.get("ANTHROPIC_API_KEY"), g = Deno.env.get("GEMINI_API_KEY"), want = Deno.env.get("AI_PROVIDER");
@@ -90,7 +93,16 @@ function googleDayStart(now = new Date()) {
   return new Date(now.getTime() - (p.hour * 3600 + p.minute * 60 + p.second) * 1000 - now.getMilliseconds()).toISOString();
 }
 async function gemini(key, task, messages) {
-  const t = TASKS[task], g = GEMINI[task];
+  const plan = GEMINI[task], end = Date.now() + Math.max(25000, LIFE - (Date.now() - BOOT)); let first;
+  for (let i = 0; i < plan.length; i++) {
+    const last = i === plan.length - 1;
+    try { return await geminiOnce(key, task, messages, plan[i], last ? end : Math.max(Date.now() + 8000, end - 40000)); } catch (e) {
+      console.error("gemini", plan[i].id, e.code, e.message); if (last || !["AI_DOWN", "QUOTA", "MODEL", "BUSY"].includes(e.code)) throw first || e; first = e;
+    }
+  }
+}
+async function geminiOnce(key, task, messages, g, until) {
+  const t = TASKS[task];
   const part = (c) => c.type === "image" ? { inline_data: { mime_type: c.source.media_type, data: c.source.data } } : { text: c.text };
   const contents = messages.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: typeof m.content === "string" ? [{ text: m.content }] : m.content.map(part) }));
   const base = { maxOutputTokens: g.max, thinkingConfig: { thinkingLevel: g.level } };
@@ -100,7 +112,7 @@ async function gemini(key, task, messages) {
     { responseFormat: { text: { mimeType: "application/json", schema: t.schema } } },
     { responseMimeType: "application/json" },
   ];
-  const until = Date.now() + 138000; let r, b = {};
+  let r, b = {};
   for (let i = 0; i < ways.length; i++) {
     const system = RULES + (i === 2 ? "\n\nSirf is JSON schema ke hisaab se JSON do:\n" + JSON.stringify(t.schema) : "");
     r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${g.id}:generateContent`, {
@@ -125,7 +137,7 @@ async function gemini(key, task, messages) {
 async function claude(key, task, messages) {
   const t = TASKS[task];
   const r = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST", signal: AbortSignal.timeout(130000),
+    method: "POST", signal: AbortSignal.timeout(Math.max(25000, LIFE - (Date.now() - BOOT))),
     headers: { authorization: "Bearer " + key.trim(), "anthropic-version": "2026-10-21", "content-type": "application/json" },
     body: JSON.stringify({ model: MODELS[t.model].id, max_tokens: t.max, system: RULES, messages, output_config: { effort: t.effort, format: { type: "json_schema", schema: t.schema } } }),
   }).catch((e) => { throw new Stop("AI_DOWN", e.name === "TimeoutError" ? "Claude ne jawab dene mein bahut time liya. Dobara try karo." : "Claude se connection nahi hua.", 502); });
@@ -159,7 +171,7 @@ async function handler(req) {
     const spent = (await db.get("ai_usage?select=usd&limit=5000&created_at=gte." + encodeURIComponent(monthStart()))).reduce((s, x) => s + Number(x.usd), 0);
     const pv = provider(), info = async () => {
       const o = { provider: pv.name, key: Boolean(pv.key), limit };
-      if (pv.name === "gemini") { const d = await db.get("ai_usage?select=task,model&limit=2000&created_at=gte." + encodeURIComponent(googleDayStart())); o.today = { decode: d.filter((x) => x.model === GEMINI.decode.id).length, chat: d.filter((x) => x.model === GEMINI.chat.id).length }; }
+      if (pv.name === "gemini") { const d = await db.get("ai_usage?select=task,model&limit=2000&created_at=gte." + encodeURIComponent(googleDayStart())); o.today = { decode: d.filter((x) => x.model === GEMINI.decode[0].id).length, chat: d.filter((x) => x.model === GEMINI.chat[0].id).length }; }
       return o;
     };
     if (q.task === "status") return reply({ spent, ...(await info()) });

@@ -57,7 +57,8 @@ export async function ai(body) {
   const { data, error } = await sb.functions.invoke('ai', { body });
   if (!error) return data;
   let m = null; try { m = (await error.context.json()).error; } catch { /* function tak pahunche hi nahi */ }
-  const e = new Error(m?.message || 'AI function abhi Supabase mein chalu nahi hai, ya internet nahi hai.'); e.code = m?.code || 'OFF'; throw e;
+  const code = error.context?.status, slow = [502, 504, 546].includes(code);
+  const e = new Error(m?.message || (slow ? `AI ko jawab dene mein bahut time laga (${code}). Dobara try karo.` : code === 404 ? 'Supabase mein "ai" naam ka function nahi mila.' : `AI function se jawab nahi aaya${code ? ` (${code})` : ''}. Ek baar aur try karo; phir bhi na aaye to Supabase mein function ke Logs dekho.`)); e.code = m?.code || 'OFF'; throw e;
 }
 export async function aiItems(day) { return ok(await sb.from('ai_items').select('id,kind,question,data,created_at').eq('day', day).order('created_at')); }
 export async function delItem(id) { ok(await sb.from('ai_items').delete().eq('id', id)); }
