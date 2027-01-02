@@ -67,6 +67,14 @@ export async function addNote(n) { return ok(await sb.from('notes').insert(n).se
 export async function editNote(id, n) { ok(await sb.from('notes').update(n).eq('id', id)); }
 export async function delNote(id) { ok(await sb.from('notes').delete().eq('id', id)); }
 
+export async function market(body) {
+  if (!cloud) { const e = new Error('Demo mode mein Upstox nahi chalta.'); e.code = 'OFF'; throw e; }
+  const { data, error } = await sb.functions.invoke('market', { body });
+  if (!error) return data;
+  let m = null; try { m = (await error.context.json()).error; } catch { /* function tak pahunche hi nahi */ }
+  const e = new Error(m?.message || (error.context?.status === 404 ? 'Supabase mein "market" naam ka function abhi nahi hai.' : 'Upstox wale function se jawab nahi aaya.')); e.code = m?.code || (error.context?.status === 404 ? 'OFF' : 'NET'); throw e;
+}
+
 // ---------- expectation, review, trades
 const table = async (t, order) => cloud ? ok(await sb.from(t).select('*').order(order).limit(1000)) : [];
 export const expectations = () => table('expectations', 'day');

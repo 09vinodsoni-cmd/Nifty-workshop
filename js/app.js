@@ -7,6 +7,7 @@ import * as ws from './workshop.js';
 import * as ai from './ai.js';
 import * as plan from './plan.js';
 import * as cht from './chart.js';
+import * as mk from './market.js';
 
 
 const ICON = {
@@ -30,7 +31,7 @@ function shell(view, body) {
   <div class="foot">${cloud ? '<button data-act="out">Logout</button>' : '<p class="mut">Demo mode: data save nahi hoga</p>'}</div></aside><main>${cloud ? '' : '<p class="note">Demo mode: Supabase abhi nahi juda hai. Page band karte hi data chala jayega.</p>'}${body}${cloud ? '<p class="mob" style="margin-top:32px"><button data-act="out">Logout</button></p>' : ''}</main></div>`;
 }
 async function route() {
-  cht.unmount();
+  cht.unmount(); mk.stop();
   const [v, kind, d] = location.hash.slice(1).split('/');
   const view = NAV.some(x => x[0] === v) ? v : 'chart';
   if (view === 'workshop') return workshop(kind);
@@ -46,7 +47,8 @@ async function notebook() {
   const h = await ai.notebook(); if (location.hash !== '#notebook') return; const y = scrollY; shell('notebook', h); scrollTo(0, y); if (!$('#nbmoney').innerHTML) ai.money();
 }
 async function chartView() {
-  shell('chart', cht.html()); if (cloud) await plan.sync(list); if (/^#?(chart)?$/.test(location.hash)) cht.mount(list, plan.latest());
+  shell('chart', cht.html()); if (cloud) await plan.sync(list); if (!/^#?(chart)?$/.test(location.hash)) return;
+  cht.note(''); await cht.mount(list, plan.latest()); if (cloud && /^#?(chart)?$/.test(location.hash) && $('#lc')) mk.live(cht, (s, m) => cht.note({ live: 'Live, Upstox se.', done: 'Aaj ka market band. Candles Upstox se.', closed: 'Market band hai.', bad: `Live price nahi aa raha: ${m}` }[s]));
 }
 async function journal() {
   shell('journal', '<p>Khul raha hai…</p>'); if (cloud) await plan.sync(list); if (location.hash === '#journal') shell('journal', plan.journal());
@@ -77,9 +79,19 @@ function dataView() {
   <div class="two"><label class="drop" id="drop"><b>Files chuno ya yahan chhodo</b><br><span class="mut">Participant OI, option chain, candles, Excel sheet, ya FII/DII ka screenshot</span><input id="files" type="file" multiple accept=".csv,.xlsx,.xls,.json,image/png,image/jpeg,image/webp"></label>
   <label>Kis din ka data<input id="day" type="date" value="${day}" max="${today()}"><span style="display:block;margin-top:6px">Option chain ki file mein date nahi hoti, isliye ye date lagegi.</span></label></div>
   ${pending ? preview() : ''}
+  ${upstox()}
   <div class="row sp"><h2 style="margin:0">Date-wise list</h2><div class="row"><button data-act="form">FII/DII haath se bharo</button><button data-act="backup"${list.length ? '' : ' disabled'}>Backup lo</button></div></div>
   ${D.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Din</th>${Object.values(KIND).map(k => `<th>${k}</th>`).join('')}</tr></thead><tbody>${D.slice(0, shown).map(d => `<tr><td>${fd(d)}${full.has(d) ? '' : '<small>Koi data nahi, chhutti ho sakti hai</small>'}</td>${Object.keys(KIND).map(k => has(k, d) ? `<td><button class="has" data-open="${k}/${d}" aria-label="${KIND[k]} ${fd(d)} dekho">Dekho</button></td>` : `<td><button class="no" data-need="${k}/${d}" aria-label="${KIND[k]} ${fd(d)} daalo">Baaki</button></td>`).join('')}</tr>`).join('')}</tbody></table></div>${D.length > shown ? '<p style="margin-top:14px"><button data-act="more">Aur purane din</button></p>' : ''}`
     : '<p style="margin-top:16px">Abhi koi data nahi hai. Apni December wali Excel sheet daalkar shuru karo, saare din ek saath aa jayenge.</p>'}`);
+}
+function upstox() {
+  const s = mk.info(), t = { wait: 'Jaanch ho rahi hai…', ok: 'Juda hua hai. Roz ki candles aur option chain market band hone ke baad apne aap aayengi.', off: 'Abhi juda nahi hai. ' + s.msg, bad: 'Dikkat aayi: ' + s.msg }[s.state];
+  return `<section class="box" id="upx"><h2>Upstox</h2><p>${esc(cloud ? t : 'Demo mode mein Upstox nahi chalta.')}</p>${s.state === 'ok' && s.msg ? `<p class="note">${esc(s.msg)}</p>` : ''}${cloud ? `<div class="row"><button data-act="mknow"${busy ? ' disabled' : ''}>Abhi check karo</button><label class="inl">Purani candles kab se <input id="mkfrom" type="date" min="2022-01-01" max="${today()}" value="2026-03-01"></label><button data-act="mkold"${busy || s.state !== 'ok' ? ' disabled' : ''}>Le aao</button></div><p class="mut" id="mkst" style="margin:10px 0 0">Jo din aapne khud daale hain wo nahi badlenge.</p>` : ''}</section>`;
+}
+async function catchUp(loud) {
+  const n = await mk.catchUp(list); if (n) list = await index(); const v = location.hash;
+  if (n) toast(`Upstox se ${n} nayi cheezein save hui.`); else if (loud) toast(mk.info().state === 'ok' ? 'Sab taaza hai.' : mk.info().msg);
+  if (v === '#data' && !pending) { const y = scrollY; dataView(); scrollTo(0, y); } else if (n && /^#?(chart)?$/.test(v)) route();
 }
 function preview() {
   const { items, notes } = pending, g = {};
@@ -221,6 +233,12 @@ document.addEventListener('click', async e => {
     else if (s.act === 'more') { shown += 60; dataView(); }
     else if (s.act === 'cancel') { pending = null; dataView(); }
     else if (s.act === 'save') { if (busy) return; busy = true; b.disabled = true; try { const n = pending.items.length; await saveItems(pending.items); pending = null; toast(`${n} cheezein save ho gayi.`); } finally { busy = false; } dataView(); }
+    else if (s.act === 'mknow') { b.disabled = true; b.textContent = 'Dekh raha hun…'; await catchUp(true); }
+    else if (s.act === 'mkold') {
+      if (busy) return; const from = $('#mkfrom').value; if (!from) return toast('Tareekh chuno.'); busy = true; b.disabled = true; let n = 0;
+      try { n = await mk.older(list, from, (i, t, k) => { const m = $('#mkst'); if (m) m.textContent = `${i + 1} / ${t} mahine. Ab tak ${k} din save hue. Page band mat karna.`; }); toast(n ? `${n} din ki candles aa gayi.` : 'Is beech ke saare din pehle se hain.'); } finally { busy = false; list = await index(); }
+      if (location.hash === '#data') dataView();
+    }
     else if (s.act === 'backup') { b.disabled = true; if (cloud) await plan.sync(list); const r = await all(), a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ app: 'nifty-workshop', v: 1, records: r, ...(cloud ? { notes: await st.notes().catch(() => []), ...plan.extra() } : {}) })], { type: 'application/json' })); a.download = `nifty-workshop-backup-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); b.disabled = false; }
     else if (s.act === 'out') { await auth.signOut(); login(); }
   } catch (x) { b.disabled = false; toast(nice(x)); }
@@ -240,8 +258,8 @@ addEventListener('hashchange', () => { tip.hidden = true; if ($('.shell')) route
 addEventListener('beforeunload', e => { if (busy) e.preventDefault(); });
 
 // ---------- start
-async function enter() { list = await index(); route(); }
-auth.onOut(() => { cht.unmount(); list = []; pending = null; login(); });
+async function enter() { list = await index(); await route(); if (cloud) catchUp().catch(() => {}); }
+auth.onOut(() => { cht.unmount(); mk.stop(); list = []; pending = null; login(); });
 (async () => {
   try { if (await auth.session()) await enter(); else login(); }
   catch (e) { $('#app').innerHTML = `<div class="login"><h1>Workshop nahi khula</h1><p>${esc(nice(e))}</p><button id="again">Dobara try karo</button></div>`; $('#again').onclick = () => location.reload(); }

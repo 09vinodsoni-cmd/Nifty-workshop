@@ -8,7 +8,7 @@ const SYM = 'NIFTY50', TOOLS = [['cursor', 'Select', 'M6 3l12 9-5.5 1L16 20l-2.5
 const COLORS = ['#2f86e0', '#e0752a', '#1f9d78', '#d0443e', '#8a6be8', '#8b9691'];
 const NEED = { trend: 2, ray: 2, fib: 2, rect: 2, measure: 2, hline: 1, vline: 1, text: 1 };
 const DEF = { tf: '5', cpr: true, pd: true, ema20: true, ema50: false, vwap: false, vol: true, exp: true, magnet: true };
-const C = { on: false, B: [], min: new Map(), days: [], px: {}, tool: 'cursor', D: [], sel: null, tmp: null, hist: [], color: COLORS[0], exp: null, s: { ...DEF }, live: null };
+const C = { on: false, B: [], min: new Map(), days: [], px: {}, tool: 'cursor', D: [], sel: null, tmp: null, hist: [], color: COLORS[0], exp: null, s: { ...DEF } };
 try { Object.assign(C.s, JSON.parse(localStorage.getItem('nw-chart')) || {}); } catch { /* pehli baar */ }
 const keepS = () => { try { localStorage.setItem('nw-chart', JSON.stringify(C.s)); } catch { /* private */ } };
 let LC, chart, main, vol, lines = {}, raf = 0, key = '', drag = null, saveT, token = 0, loading = false;
@@ -56,7 +56,7 @@ async function setTF(tf) {
   if (intraday(tf)) { C.shown = C.days.slice(-page(tf)); $('#cmsg').textContent = 'Candles aa rahi hain…'; await fetchDays(C.shown); if (my !== token || seq !== C.seq) return; }
   fill(); $('#cmsg').textContent = ''; chart.timeScale().applyOptions({ timeVisible: intraday(tf), secondsVisible: false });
   const n = C.B.length; chart.timeScale().setVisibleLogicalRange({ from: Math.max(-2, n - (innerWidth < 800 ? 60 : 130)), to: n + 8 }); info();
-  $('#cstat').textContent = `${C.live ? 'Live' : `Upload ki hui candles, ${dayOf(C.B.at(-1).time)} tak`}. ${!intraday(tf) && n < 20 ? 'Purane mahine ki sheets daaloge to ye chart lamba hoga.' : ''}`;
+  C.short = !intraday(tf) && n < 20; stat();
 }
 async function older() {
   if (loading || !intraday(C.s.tf) || !C.shown || C.shown[0] === C.days[0]) return; loading = true; const my = token, seq = C.seq;
@@ -71,8 +71,16 @@ function study() {
   vol.setData(C.s.vol && i ? C.B.filter(b => b.volume).map(b => ({ time: b.time, value: b.volume, color: b.close >= b.open ? up : dn })) : []);
   lines.ema20.setData(C.s.ema20 ? ema(C.B, 20) : []); lines.ema50.setData(C.s.ema50 ? ema(C.B, 50) : []); lines.vwap.setData(C.s.vwap && i ? vwap(C.B) : []);
 }
-// Angel One judne par yahi function price dega.
-export function live(price, time) { if (!C.on || !main || !C.B.length) return; const b = tick(C.B, price, time, C.s.tf); main.update(b); C.live = time; info(); key = ''; }
+function stat() { const e = $('#cstat'); if (e && C.B.length) e.textContent = (C.note || `Candles ${dayOf(C.B.at(-1).time)} tak.`) + (C.short ? ' Data section se purani candles laoge to ye chart lamba hoga.' : ''); }
+export function note(t) { C.note = t; stat(); }
+// Aaj ki poori candles Upstox se. Jahan dekh rahe ho wahin raho.
+export function today(day, x) {
+  if (!C.on || !main || !C.B.length) return; if (day < C.days.at(-1)) return;
+  if (!C.days.includes(day)) { C.days.push(day); C.shown?.push(day); } C.min.set(day, x.rows); C.px[day] = { o: x.o, h: x.h, l: x.l, c: x.c };
+  const n = C.B.length, r = chart.timeScale().getVisibleLogicalRange(), end = r && r.to >= n - 1; fill(); const add = end ? C.B.length - n : 0;
+  if (r) chart.timeScale().setVisibleLogicalRange({ from: r.from + add, to: r.to + add }); info(); stat();
+}
+export function live(price, time) { if (!C.on || !main || !C.B.length) return; const d = dayOf(time), x = C.px[d]; if (x) { x.h = Math.max(x.h, price); x.l = Math.min(x.l, price); x.c = price; } const b = tick(C.B, price, time, C.s.tf); main.update(b); info(); key = ''; }
 
 // ---------- drawings
 const step = () => secs(C.s.tf), X = t => chart.timeScale().logicalToCoordinate(toIndex(C.B, t, step())), Y = v => main.priceToCoordinate(v);
