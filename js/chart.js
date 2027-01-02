@@ -32,7 +32,7 @@ export async function mount(list, exp) {
     if (my !== token || !$('#lc')) return; C.px = px; build(); await setTF(C.s.tf);
   } catch (e) { if ($('#cmsg')) $('#cmsg').textContent = nice(e); }
 }
-export function unmount() { if (!C.on) return; C.on = false; token++; cancelAnimationFrame(raf); chart?.remove(); chart = main = vol = null; lines = {}; key = ''; drag = null; C.tmp = null; }
+export function unmount() { if (!C.on) return; C.on = false; C.ask = null; token++; cancelAnimationFrame(raf); chart?.remove(); chart = main = vol = null; lines = {}; key = ''; drag = null; C.tmp = null; }
 function build() {
   const ink = css('ink'), mut = css('mut'), line = css('line'), up = css('up'), dn = css('dn');
   chart?.remove(); lines = {};
@@ -126,7 +126,7 @@ function paint() {
   o.innerHTML = autos() + C.D.map(d => shape(d, d.id === C.sel)).join('') + (C.tmp ? shape(C.tmp, true) : ''); edit();
 }
 function edit() {
-  const el = $('#cedit'), d = C.D.find(x => x.id === C.sel); if (!el) return; el.hidden = !d; if (!d || el.dataset.id === d.id + d.color) return; el.dataset.id = d.id + d.color;
+  const el = $('#cedit'), d = C.D.find(x => x.id === C.sel); if (!el || C.ask) return; el.hidden = !d; if (!d || el.dataset.id === d.id + d.color) return; el.dataset.id = d.id + d.color;
   el.innerHTML = `${COLORS.map(c => `<button class="dot" data-c="color" data-v="${c}" style="--c:${c}" aria-label="Rang" aria-pressed="${c === d.color}"></button>`).join('')}${d.type === 'text' ? '<button data-c="retext">Text badlo</button>' : ''}<button data-c="del">Hatao</button>`;
 }
 function point(e) {
@@ -137,7 +137,7 @@ function ask(d, done) {
   const el = $('#cedit'); el.hidden = false; el.dataset.id = ''; el.innerHTML = `<form id="ctext"><input id="ctx" maxlength="80" aria-label="Text" value="${esc(d.text || '')}" placeholder="Kya likhna hai"><button class="go">OK</button></form>`; $('#ctx').focus(); C.ask = done;
 }
 function finish(d) { mark(); C.D.push(d); C.tmp = null; C.sel = d.id; setTool('cursor'); persist(); paint(); }
-function setTool(t) { C.tool = t; C.tmp = null; drag = null; document.querySelectorAll('[data-c=tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === t)); if (t !== 'cursor') C.sel = null; key = ''; paint(); }
+function setTool(t) { C.ask = null; C.tool = t; C.tmp = null; drag = null; document.querySelectorAll('[data-c=tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === t)); if (t !== 'cursor') C.sel = null; key = ''; paint(); }
 document.addEventListener('pointerdown', e => {
   if (!C.on || !chart || !e.target.closest?.('#ov')) return; const o = $('#ov');
   if (C.tool !== 'cursor') {
